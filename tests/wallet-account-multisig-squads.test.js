@@ -723,8 +723,7 @@ describe('WalletAccountMultisigSquads', () => {
     expect(privateKey).toHaveLength(32)
   })
 
-  it('exposes the signer index and derivation path', async () => {
-    expect(account.index).toBe(0)
+  it('exposes the signer derivation path', async () => {
     expect(account.path).toBe("m/44'/501'/0'/0'")
   })
 

@@ -178,15 +178,6 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   }
 
   /**
-   * The derivation path's index of this account.
-   *
-   * @type {number}
-   */
-  get index () {
-    return this._signerAccount.index
-  }
-
-  /**
    * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)).
    *
    * @type {string}
