@@ -85,12 +85,6 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     protected _coordinator: IMultisigCoordinator | undefined;
     /**
-     * The derivation path's index of this account.
-     *
-     * @type {number}
-     */
-    get index(): number;
-    /**
      * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)).
      *
      * @type {string}
