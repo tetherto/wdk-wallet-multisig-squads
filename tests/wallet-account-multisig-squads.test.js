@@ -59,6 +59,7 @@ const DERIVED_MULTISIG_PDA = '7jmBsJmAV5aAwEQkw3AybYgTMHVUzbWgWMGvyMjhSEDQ'
 // PDAs of TEST_MULTISIG_PDA, from the SDK's `getProposalPda` / `getSpendingLimitPda` rather
 // than from the code under test, so a broken derivation fails instead of cancelling out.
 const TEST_PROPOSAL_PDA_3 = 'E5EgUq6vmcx2ZorjGvtmdatZwNXLcA7V55ZuFUPursRx'
+const TEST_TRANSACTION_PDA_3 = '5PzeP4ZwkPPmZiYC98mZFzWnfcNxSCEudToHCzB9kXDG'
 const TEST_PROPOSAL_PDA_4 = 'DNhyRfBQP5MAJEJ6Cr97DVbJgmoHcVWFpYKxZawXquP9'
 const TEST_VAULT_PDA = '6soQChwEoXXbAo17wNPdfLFaxzrAjiAxPif9nbJkDXCm'
 
@@ -195,7 +196,7 @@ function proposalAccountValue ({ status = 1, approved = [], rejected = [], times
  * @returns {Object} An account value.
  */
 function vaultTransactionAccountValue ({
-  accountKeys = [TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM],
+  accountKeys = [TEST_VAULT_PDA, OTHER_MEMBER, SYSTEM_PROGRAM],
   vaultIndex = 0,
   ephemeralSignerCount = 0,
   lookupTable = null
@@ -1463,7 +1464,6 @@ describe('WalletAccountMultisigSquads', () => {
     })
 
     describe('autoExecute', () => {
-      const TEST_TRANSACTION_PDA_3 = '5PzeP4ZwkPPmZiYC98mZFzWnfcNxSCEudToHCzB9kXDG'
       const CLOCK_SYSVAR = 'SysvarC1ock11111111111111111111111111111111'
       const VAULT_EXECUTE_DISCRIMINATOR = [194, 8, 161, 87, 153, 164, 25, 171]
       const CONFIG_EXECUTE_DISCRIMINATOR = [114, 146, 244, 189, 252, 140, 36, 40]
@@ -1540,6 +1540,19 @@ describe('WalletAccountMultisigSquads', () => {
 
         expect(Array.from(instructions[1].data)).toEqual(CONFIG_EXECUTE_DISCRIMINATOR)
         expect(result.status).toBe('executed')
+      })
+
+      it('refuses to execute a stored message that needs the member to sign, and casts no vote', async () => {
+        const { account, sendTransaction } = await autoExecutingAccount({
+          transaction: vaultTransactionAccountValue({
+            accountKeys: [TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM]
+          })
+        })
+
+        await expect(account.approveProposal(3, { autoExecute: true })).rejects.toThrow(
+          new RegExp(`needs ${TEST_SIGNER} to sign`)
+        )
+        expect(sendTransaction).not.toHaveBeenCalled()
       })
 
       it('reads the transaction and the clock alongside the proposal', async () => {
@@ -2553,7 +2566,6 @@ describe('WalletAccountMultisigSquads', () => {
   describe('executeProposal', () => {
     // The other three accounts the execute path reads alongside the multisig, and the spending
     // limit one config action names. All program-derived from TEST_MULTISIG_PDA.
-    const TEST_TRANSACTION_PDA_3 = '5PzeP4ZwkPPmZiYC98mZFzWnfcNxSCEudToHCzB9kXDG'
     const TEST_SPENDING_LIMIT_PDA = '65Du8F3pZott4itHLd1LU2MtnaFaogmdQ4Gvnz9b4EUR'
     const CLOCK_SYSVAR = 'SysvarC1ock11111111111111111111111111111111'
 
@@ -2633,21 +2645,47 @@ describe('WalletAccountMultisigSquads', () => {
     })
 
     it('appends the message accounts and de-signs the vault', async () => {
-      const { account, sendTransaction } = await executingAccount({
-        transaction: vaultTransactionAccountValue({
-          accountKeys: [TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM]
-        })
-      })
+      const { account, sendTransaction } = await executingAccount()
 
       await account.executeProposal(3)
 
       const [{ instructions }] = sendTransaction.mock.calls[0]
       const remaining = instructions[0].accounts.slice(4)
 
-      // The first key is the message's writable signer, and it is not TEST_SIGNER's vault,
-      // so it keeps its signer flag; the second is a writable non-signer; the third readonly.
-      expect(remaining.map((a) => a.address)).toEqual([TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM])
-      expect(remaining.map((a) => a.role)).toEqual([3, 1, 0])
+      // The first key is the message's writable signer, the vault, which the program signs
+      // for; the second is a writable non-signer; the third readonly.
+      expect(remaining.map((a) => a.address)).toEqual([TEST_VAULT_PDA, OTHER_MEMBER, SYSTEM_PROGRAM])
+      expect(remaining.map((a) => a.role)).toEqual([1, 1, 0])
+    })
+
+    it('refuses a stored message that needs the executing member to sign', async () => {
+      // Squads stores a message without checking its signer flags, and at execution takes the
+      // member's signature on the outer transaction for it: this one would spend from the member.
+      const { account, sendTransaction } = await executingAccount({
+        transaction: vaultTransactionAccountValue({
+          accountKeys: [TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM]
+        })
+      })
+
+      await expect(account.executeProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The transaction ${TEST_TRANSACTION_PDA_3} needs ${TEST_SIGNER} to sign, which neither the vault ${TEST_VAULT_PDA} nor its ephemeral signers can do, so executing it would spend the signature of whoever executes it rather than the vault's.`
+        )
+      )
+      expect(sendTransaction).not.toHaveBeenCalled()
+    })
+
+    it('refuses a stored message that needs any other outside signer', async () => {
+      const { account, sendTransaction } = await executingAccount({
+        transaction: vaultTransactionAccountValue({
+          accountKeys: [THIRD_MEMBER, OTHER_MEMBER, SYSTEM_PROGRAM]
+        })
+      })
+
+      await expect(account.executeProposal(3)).rejects.toThrow(
+        new RegExp(`needs ${THIRD_MEMBER} to sign`)
+      )
+      expect(sendTransaction).not.toHaveBeenCalled()
     })
 
     it('strips the signer flag from the vault itself', async () => {
@@ -3343,7 +3381,8 @@ describe('WalletAccountMultisigSquads', () => {
             [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
             { threshold: 1, transactionIndex: 7n }
           ),
-          proposalAccountValue({})
+          proposalAccountValue({}),
+          vaultTransactionAccountValue()
         ]),
         getFeeForMessage: () => serveValue(BUNDLE_FEE),
         sendTransaction: () => DUMMY_EXECUTE_HASH
@@ -3360,6 +3399,85 @@ describe('WalletAccountMultisigSquads', () => {
         transaction: { hash: DUMMY_EXECUTE_HASH, fee: BUNDLE_FEE }
       })
       expect(coordinator.confirmProposal).toHaveBeenCalledWith('3', expect.any(String))
+    })
+
+    /**
+     * Serves the multisig, the proposal and the given transaction account to an account whose
+     * coordinator holds a bundle that approves the proposal and executes it.
+     */
+    function stubExecutingBundle (transaction) {
+      return stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 1, transactionIndex: 7n }
+          ),
+          proposalAccountValue({}),
+          transaction
+        ]),
+        getFeeForMessage: () => serveValue(BUNDLE_FEE),
+        sendTransaction: () => DUMMY_EXECUTE_HASH
+      })
+    }
+
+    it('reads the transaction with the proposal, but not the clock, when a coordinator is set', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER), executionOf()]))
+
+      const rpc = stubExecutingBundle(vaultTransactionAccountValue())
+
+      await account.approveProposal(3)
+
+      expect(rpcRequests(rpc, 'getMultipleAccounts')).toEqual([[
+        [TEST_MULTISIG_PDA, TEST_PROPOSAL_PDA_3, TEST_TRANSACTION_PDA_3],
+        { commitment: 'confirmed', encoding: 'base64' }
+      ]])
+    })
+
+    it('refuses a bundle whose execution would run a message that needs the member to sign', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      // Casting the vote signs the whole bundle, and Squads would take that signature for the
+      // stored message, which names the member as a signer: a transfer out of its own account.
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER), executionOf()]))
+
+      const rpc = stubExecutingBundle(vaultTransactionAccountValue({
+        accountKeys: [TEST_SIGNER, OTHER_MEMBER, SYSTEM_PROGRAM]
+      }))
+
+      await expect(account.approveProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The transaction ${TEST_TRANSACTION_PDA_3} needs ${TEST_SIGNER} to sign, which neither the vault ${TEST_VAULT_PDA} nor its ephemeral signers can do, so executing it would spend the signature of whoever executes it rather than the vault's.`
+        )
+      )
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      expect(rpcRequests(rpc, 'sendTransaction')).toEqual([])
+    })
+
+    it('refuses a bundle that executes a proposal whose transaction account cannot be read', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER), executionOf()]))
+
+      const rpc = stubExecutingBundle(null)
+
+      await expect(account.approveProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The bundle the coordinator holds for the proposal 3 executes it, but its transaction account ${TEST_TRANSACTION_PDA_3} cannot be read, so what that execution would run cannot be checked.`
+        )
+      )
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      expect(rpcRequests(rpc, 'sendTransaction')).toEqual([])
+    })
+
+    it('does not need the transaction account for a bundle that only votes', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER)]))
+      stubExecutingBundle(null)
+
+      await expect(account.approveProposal(3)).resolves.toMatchObject({ status: 'pending' })
     })
 
     it('refuses a bundle carrying a vote on another proposal', async () => {
@@ -3903,7 +4021,8 @@ describe('WalletAccountMultisigSquads', () => {
               [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
               { threshold: 1, transactionIndex: 7n }
             ),
-            proposalAccountValue({})
+            proposalAccountValue({}),
+            vaultTransactionAccountValue()
           ]),
         getFeeForMessage: () => serveValue(BUNDLE_FEE),
         sendTransaction: () => DUMMY_EXECUTE_HASH

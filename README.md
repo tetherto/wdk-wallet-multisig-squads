@@ -174,6 +174,10 @@ What the account does with what you return, which is the part you can rely on:
   plus any the cluster already holds, and for `status`, which follows an execution riding along.
 - It refuses a bundle carrying no approval by this member, and one carrying any member's twice,
   since Squads rejects the duplicate and takes the whole batch with it.
+- It refuses a bundle that executes the proposal when the stored message would need any signer
+  other than the vault and its ephemeral signers, or when the transaction account cannot be read
+  to check. Squads would take the member's signature on the bundle for such a signer. The same
+  check guards `executeProposal` and `autoExecute`.
 - It refuses anything else in the bundle. Every Squads instruction must vote on or execute this
   proposal of this multisig, and the only other programs allowed to ride along are the compute
   budget, the memo and a System nonce advance. A member signs the whole message, so this is what
@@ -202,8 +206,9 @@ What the account does with what you return, which is the part you can rely on:
 > authorises everything in it: every instruction, the fee payer and the lifetime. Solana has no
 > per-instruction signing, so the account's checks on the bundle, listed above, are the only limit
 > on what a coordinator can get signed, and they do not reach everything: they bound the
-> instructions the bundle carries, but not the stored message an execution riding along would run,
-> and not the priority fee a bundle sets, unless `approveMaxFee` is there to bound it. They narrow
+> instructions the bundle carries, and an execution riding along may only run a stored message that
+> needs no signer but the vault and its ephemeral signers, but they do not bound the priority fee a
+> bundle sets, unless `approveMaxFee` is there to bound it. They narrow
 > the damage to this proposal; they do not make an unknown coordinator safe to point at.
 >
 > Two more they never reach. Which account pays: the fee payer is fixed when the bundle is compiled,

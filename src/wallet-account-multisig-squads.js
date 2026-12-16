@@ -386,16 +386,19 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
    * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `memo` is the note recorded on chain with the vote. `autoExecute` executes the proposal in the same transaction only when it can: this approval reaching the threshold, no time lock, and a signer holding execute on top of the vote. Where it does not apply, it goes inert and the result's `status` stays `'pending'` rather than throwing. `vaultIndex` does not bear on a vote. None of the three applies to a coordinator's bundle, which has decided them already.
    * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
-   * @throws {ValueError} The signer must not have approved the proposal already, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
+   * @throws {ValueError} The signer must not have approved the proposal already, an execution it runs, in the same transaction or in a coordinator's bundle, must run a stored message that needs no signer but the vault and its ephemeral signers, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
    * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
    */
   async approveProposal (proposalId, { memo, autoExecute } = {}) {
     const index = this._toProposalIndex(proposalId)
+    // A coordinator's bundle may execute the proposal, so its stored transaction is read too.
+    // Not the clock, whose decoder throws when the account cannot be read.
+    const voteParts = this._coordinator
+      ? PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal | PROPOSAL_DATA_MASK.transaction
+      : PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal
     const { multisig, proposal, transaction } = await this._getProposal(
       index,
-      autoExecute
-        ? PROPOSAL_DATA_MASK.all
-        : PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal
+      autoExecute ? PROPOSAL_DATA_MASK.all : voteParts
     )
     const signerAddress = await this._requireVotableProposal(multisig, proposal, index)
 
@@ -420,6 +423,10 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
         throw new ValueError(
           `The bundle the coordinator holds for the proposal ${index} does not carry an approval by the signer ${signerAddress}.`
         )
+      }
+
+      if (executes) {
+        await this._requireProgramSignedBundledExecution(transaction, index)
       }
 
       const { approveMaxFee } = this._config
@@ -543,7 +550,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * @returns {Promise<TransactionResult>} The execution transaction's result.
    * @throws {NoSuchElementError} The multisig and a proposal at that id must exist.
    * @throws {ThresholdNotMetError} The proposal must have reached the approval threshold.
-   * @throws {ValueError} The proposal must be approved rather than in another status, its time lock must have elapsed, and its transaction account must still be open.
+   * @throws {ValueError} The proposal must be approved rather than in another status, its time lock must have elapsed, its transaction account must still be open, and a vault transaction's stored message must need no signer but the vault and its ephemeral signers.
    */
   async executeProposal (proposalId) {
     const index = this._toProposalIndex(proposalId)
@@ -1239,13 +1246,81 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     }
   }
 
-  /** @private */
-  async _resolveExecutionAccounts (transaction, vaultPda) {
-    const { message } = transaction
-    const signedForByProgram = new Set([
+  /**
+   * The signatures Squads supplies itself when it executes a vault transaction: the vault's,
+   * and those of the ephemeral signers the transaction declares.
+   *
+   * @private
+   * @param {Object} transaction - The decoded vault transaction account.
+   * @param {Address} vaultPda - The vault the transaction executes from.
+   * @returns {Set<Address>} The addresses the program signs for.
+   */
+  _getProgramSigners (transaction, vaultPda) {
+    return new Set([
       vaultPda,
       ...this._getEphemeralSignerPdas(transaction.address, transaction.ephemeralSignerCount)
     ])
+  }
+
+  /**
+   * Refuses a stored message that needs a signature Squads does not supply.
+   *
+   * Squads stores a vault transaction's message without checking its signer flags, and at
+   * execution accepts any signer the message names as long as it signed the outer transaction.
+   * Whoever signs the execution would lend their signature to such a message, so the account
+   * never builds one.
+   *
+   * @private
+   * @param {Object} transaction - The decoded vault transaction account.
+   * @param {Address} vaultPda - The vault the transaction executes from.
+   * @returns {void}
+   * @throws {ValueError} Every signer the message names must be the vault or one of its ephemeral signers.
+   */
+  _requireProgramSignedMessage (transaction, vaultPda) {
+    const { message } = transaction
+    const signedForByProgram = this._getProgramSigners(transaction, vaultPda)
+    const outside = message.accountKeys
+      .slice(0, message.numSigners)
+      .filter((key) => !signedForByProgram.has(key))
+
+    if (outside.length) {
+      throw new ValueError(
+        `The transaction ${transaction.address} needs ${outside.join(', ')} to sign, which neither the vault ${vaultPda} nor its ephemeral signers can do, so executing it would spend the signature of whoever executes it rather than the vault's.`
+      )
+    }
+  }
+
+  /**
+   * Refuses a coordinator's bundle whose execution would run a stored message that needs a
+   * signature Squads does not supply. The member signs the whole bundle to cast its vote, so
+   * the execution riding along would take that signature for the message.
+   *
+   * @private
+   * @param {Object} transaction - The decoded transaction account behind the proposal.
+   * @param {bigint} index - The proposal (transaction index) id.
+   * @returns {Promise<void>}
+   * @throws {ValueError} The transaction account must be readable, and a vault transaction's message must need no signer but the vault and its ephemeral signers.
+   */
+  async _requireProgramSignedBundledExecution (transaction, index) {
+    if (!transaction.exists) {
+      throw new ValueError(
+        `The bundle the coordinator holds for the proposal ${index} executes it, but its transaction account ${transaction.address} cannot be read, so what that execution would run cannot be checked.`
+      )
+    }
+
+    // A config transaction only rewrites the multisig's own configuration.
+    if (transaction.kind !== TRANSACTION_KIND.vault) {
+      return
+    }
+
+    this._requireProgramSignedMessage(transaction, await this.getVaultAddress(transaction.vaultIndex))
+  }
+
+  /** @private */
+  async _resolveExecutionAccounts (transaction, vaultPda) {
+    this._requireProgramSignedMessage(transaction, vaultPda)
+
+    const { message } = transaction
     const lookups = message.addressTableLookups
     const accounts = lookups.map((lookup) => ({
       address: address(lookup.accountKey),
@@ -1255,12 +1330,8 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     message.accountKeys.forEach((key, i) => {
       const writable = i < message.numWritableSigners ||
         (i >= message.numSigners && i - message.numSigners < message.numWritableNonSigners)
-      const signer = i < message.numSigners && !signedForByProgram.has(key)
-      const role = signer
-        ? (writable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER)
-        : (writable ? AccountRole.WRITABLE : AccountRole.READONLY)
-
-      accounts.push({ address: address(key), role })
+      // Every signer is the vault or an ephemeral signer, which the program signs for.
+      accounts.push({ address: address(key), role: writable ? AccountRole.WRITABLE : AccountRole.READONLY })
     })
 
     if (!lookups.length) {
