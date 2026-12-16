@@ -3249,12 +3249,11 @@ describe('WalletAccountMultisigSquads', () => {
     it('keeps what a bundle has gathered out of the on-chain count', async () => {
       const { account, coordinator } = await accountWithCoordinator()
 
-      // Three approvals for a threshold of two, which a coordinator may collect for redundancy. One
-      // is already on chain and this member signs another, and the two are reported apart, so the
-      // threshold cannot read as met while the third member's slot keeps the bundle where it is.
+      // Three members for a threshold of two. One has already voted on chain, this member signs its
+      // own approval, and the third member's empty slot keeps the bundle from completing, so the
+      // two counts are reported apart and the threshold cannot read as met.
       coordinator.getProposal.mockResolvedValue(bundleOf([
         approvalOf(TEST_SIGNER),
-        approvalOf(OTHER_MEMBER),
         approvalOf(THIRD_MEMBER)
       ]))
 
@@ -4072,6 +4071,34 @@ describe('WalletAccountMultisigSquads', () => {
       await expect(account.approveProposal(3)).rejects.toThrow(
         new ValueError(
           `The bundle the coordinator holds for the proposal 3 carries more than one approval by the member ${TEST_SIGNER}, which Squads rejects, so it can never land.`
+        )
+      )
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
+    it('refuses a bundle that carries an approval the chain already recorded', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      // Squads answers AlreadyApproved when a member votes twice on the same proposal, and a Solana
+      // transaction is atomic, so the batch reverts. The bundle carries that vote beside this
+      // member's, and nothing else would stop the account broadcasting it.
+      coordinator.getProposal.mockResolvedValue(
+        bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)])
+      )
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({ approved: [OTHER_MEMBER] })
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The bundle the coordinator holds for the proposal 3 carries an approval by the member ${OTHER_MEMBER}, which the chain has already recorded, so Squads rejects it as already approved and the bundle can never land.`
         )
       )
       expect(coordinator.confirmProposal).not.toHaveBeenCalled()
