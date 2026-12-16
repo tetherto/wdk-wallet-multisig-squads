@@ -939,6 +939,31 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
   }
 
   /**
+   * Quotes the costs of an approve proposal operation: the member's own vote, one signature.
+   * Executing in the same transaction with `autoExecute` adds no signature, so it costs the same.
+   *
+   * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
+   * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+   * @throws {ProviderRequiredError} The wallet must be connected to a provider.
+   * @throws {NoSuchElementError} A proposal must exist at that id.
+   */
+  async quoteApproveProposal (proposalId) {
+    const index = this._toProposalIndex(proposalId)
+    const { multisig, proposal } = await this._getProposal(
+      index,
+      PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal
+    )
+
+    if (!proposal.exists) {
+      throw new NoSuchElementError(
+        `The multisig ${multisig.address} has no proposal at index ${index}.`
+      )
+    }
+
+    return { fee: SIGNATURE_BASE_FEE }
+  }
+
+  /**
    * Quotes the costs of an execute proposal operation.
    *
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.

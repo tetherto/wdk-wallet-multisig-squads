@@ -179,7 +179,8 @@ What the account does with what you return, which is the part you can rely on:
   budget, the memo and a System nonce advance. A member signs the whole message, so this is what
   keeps its signature off instructions it never agreed to.
 - It prices the bundle from its own compute budget before signing and refuses above
-  `approveMaxFee`. A compute budget instruction is allowed through, except the deprecated unit
+  `approveMaxFee`. `quoteApproveProposal(id)` reports that same figure without signing anything,
+  so an approver can see what the coordinator's bundle costs its fee payer first. A compute budget instruction is allowed through, except the deprecated unit
   request that carries a fee of its own, and it is what buys a priority fee, so the ceiling is what
   bounds the lamports a bundle can cost the fee payer. The ceiling applies only when the member is
   the bundle's fee payer, and such a bundle must name a compute unit limit when it sets a priority
@@ -235,7 +236,9 @@ Three payers, and one call can involve all three:
 | `executeProposal` for an owner or threshold change | a member holding `Execute` | growth of the multisig account when the change adds a member | the executing member, even when `rentPayer` is set |
 
 The `transaction.fee` a propose-family call reports is the network fee plus that rent, the same basis
-`quotePropose` and `quoteTransfer` use, so a quote and the call it quotes agree. `deploy` sets
+`quotePropose` and `quoteTransfer` use, so a quote and the call it quotes agree.
+`quoteApproveProposal` and `quoteExecuteProposal` quote the network fee alone, since a vote and an
+execution create no rent; through a coordinator, `quoteApproveProposal` quotes the bundle. `deploy` sets
 no rent collector, so rent stays locked for the life of the accounts rather than being
 reclaimable on close.
 
