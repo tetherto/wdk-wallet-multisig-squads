@@ -122,6 +122,11 @@ and this package does not implement it: implement the interface, plug it in thro
 every vote is the member's own transaction, broadcast at once. Creating a proposal, rejecting it and
 executing it never reach a coordinator either way.
 
+Executing a vault proposal, with `executeProposal` or `autoExecute`, refuses a stored transaction
+whose message asks any account but the vault and the program's ephemeral signers to sign. Squads
+passes the executing member's signature into the instructions it runs, so a proposal naming that
+member as a signer could otherwise move the member's own funds.
+
 | Call | Without a coordinator | With a coordinator |
 |---|---|---|
 | `propose` | chain | chain |
@@ -177,7 +182,8 @@ What the account does with what you return, which is the part you can rely on:
 - It refuses anything else in the bundle. Every Squads instruction must vote on or execute this
   proposal of this multisig, and the only other programs allowed to ride along are the compute
   budget, the memo and a System nonce advance. A member signs the whole message, so this is what
-  keeps its signature off instructions it never agreed to.
+  keeps its signature off instructions it never agreed to. An execution riding along gets
+  the same signer check as `executeProposal`, against the transaction stored on chain.
 - It prices the bundle from its own compute budget before signing and refuses above
   `approveMaxFee`. A compute budget instruction is allowed through, except the deprecated unit
   request that carries a fee of its own, and it is what buys a priority fee, so the ceiling is what

@@ -344,7 +344,6 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       vaultPda,
       this._toProposedInstructions(vaultPda, tx)
     )
-
     return this._proposeVaultTransaction(compiled, { vaultIndex, ...transactionOptions })
   }
 
@@ -384,9 +383,9 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * Approves a pending transaction proposal.
    *
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
-   * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `memo` is the note recorded on chain with the vote. `autoExecute` executes the proposal in the same transaction only when it can: this approval reaching the threshold, no time lock, and a signer holding execute on top of the vote. Where it does not apply, it goes inert and the result's `status` stays `'pending'` rather than throwing. `vaultIndex` does not bear on a vote. None of the three applies to a coordinator's bundle, which has decided them already.
+   * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `memo` is the note recorded on chain with the vote. `autoExecute` executes the proposal in the same transaction only when it can: this approval reaching the threshold, no time lock, and a signer holding execute on top of the vote. Where it does not apply, it goes inert and the result's `status` stays `'pending'` rather than throwing. It throws instead when the vault message asks any account but the vault and the program's ephemeral signers to sign, since executing would lend that account's signature. `vaultIndex` does not bear on a vote. None of the three applies to a coordinator's bundle, which has decided them already.
    * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
-   * @throws {ValueError} The signer must not have approved the proposal already, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
+   * @throws {ValueError} The signer must not have approved the proposal already, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, a vault transaction it executes must ask no account but the vault and the program's ephemeral signers to sign, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
    * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
    */
   async approveProposal (proposalId, { memo, autoExecute } = {}) {
@@ -420,6 +419,14 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
         throw new ValueError(
           `The bundle the coordinator holds for the proposal ${index} does not carry an approval by the signer ${signerAddress}.`
         )
+      }
+
+      if (executes) {
+        const { transaction } = await this._getProposal(index, PROPOSAL_DATA_MASK.transaction)
+
+        if (transaction.kind === TRANSACTION_KIND.vault) {
+          this._requireProgramSigners(transaction, await this.getVaultAddress(transaction.vaultIndex))
+        }
       }
 
       const { approveMaxFee } = this._config
@@ -1240,12 +1247,29 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   }
 
   /** @private */
-  async _resolveExecutionAccounts (transaction, vaultPda) {
+  _requireProgramSigners (transaction, vaultPda) {
     const { message } = transaction
     const signedForByProgram = new Set([
       vaultPda,
       ...this._getEphemeralSignerPdas(transaction.address, transaction.ephemeralSignerCount)
     ])
+    const signer = message.accountKeys
+      .slice(0, message.numSigners)
+      .find((key) => !signedForByProgram.has(key))
+
+    if (signer) {
+      throw new ValueError(
+        `The transaction ${transaction.address} asks ${signer} to sign what the vault runs, and only the vault and the program's ephemeral signers may: executing it would lend that account's signature to the proposal.`
+      )
+    }
+  }
+
+  /** @private */
+  async _resolveExecutionAccounts (transaction, vaultPda) {
+    const { message } = transaction
+
+    this._requireProgramSigners(transaction, vaultPda)
+
     const lookups = message.addressTableLookups
     const accounts = lookups.map((lookup) => ({
       address: address(lookup.accountKey),
@@ -1255,12 +1279,8 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     message.accountKeys.forEach((key, i) => {
       const writable = i < message.numWritableSigners ||
         (i >= message.numSigners && i - message.numSigners < message.numWritableNonSigners)
-      const signer = i < message.numSigners && !signedForByProgram.has(key)
-      const role = signer
-        ? (writable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER)
-        : (writable ? AccountRole.WRITABLE : AccountRole.READONLY)
 
-      accounts.push({ address: address(key), role })
+      accounts.push({ address: address(key), role: writable ? AccountRole.WRITABLE : AccountRole.READONLY })
     })
 
     if (!lookups.length) {
