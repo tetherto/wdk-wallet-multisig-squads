@@ -26,7 +26,7 @@ import WalletAccountReadOnlyMultisigSquads, {
   SIGNATURE_BASE_FEE,
   TRANSACTION_KIND
 } from './wallet-account-read-only-multisig-squads.js'
-import { address, getAddressEncoder } from '@solana/addresses'
+import { address, getAddressDecoder, getAddressEncoder } from '@solana/addresses'
 import { getBase58Decoder, getBase64Decoder, getBase64Encoder } from '@solana/codecs'
 import { AccountRole } from '@solana/instructions'
 import { SYSTEM_PROGRAM_ADDRESS, getAdvanceNonceAccountDiscriminatorBytes } from '@solana-program/system'
@@ -40,7 +40,7 @@ import {
   getSetComputeUnitPriceDiscriminatorBytes,
   getSetComputeUnitPriceInstructionDataDecoder
 } from '@solana-program/compute-budget'
-import { MEMO_PROGRAM_ADDRESS } from '@solana-program/memo'
+import { LEGACY_MEMO_PROGRAM_ADDRESS_V3 } from '@solana-program/memo'
 import { createKeyPairFromPrivateKeyBytes } from '@solana/keys'
 import { createKeyPairSignerFromBytes, createKeyPairSignerFromPrivateKeyBytes } from '@solana/signers'
 import { getCompiledTransactionMessageDecoder } from '@solana/transaction-messages'
@@ -160,7 +160,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      * @protected
      * @type {IMultisigCoordinator | undefined}
      */
-    this._coordinator = config.coordinator?.({ signerAddress: signerAccount._address })
+    this._coordinator = config.coordinator?.({ signerAddress: getAddressDecoder().decode(signerAccount.keyPair.publicKey) })
   }
 
   /**
@@ -325,7 +325,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       })
     }
 
-    const { hash } = await this._signerAccount.sendTransaction({ instructions: [instruction] })
+    const { hash } = await this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
 
     return { hash }
   }
@@ -489,7 +489,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       instructions.push(execution)
     }
 
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
 
     return {
       proposalId: index.toString(),
@@ -530,6 +530,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     )
 
     const { hash, fee } = await this._signerAccount.sendTransaction({
+      version: 0,
       instructions: [instruction]
     })
 
@@ -602,7 +603,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       ? await this._buildConfigExecuteInstruction(multisig, proposal, transaction, signerAddress, index)
       : await this._buildVaultExecuteInstruction(multisig, proposal, transaction, signerAddress)
 
-    return this._signerAccount.sendTransaction({ instructions: [instruction] })
+    return this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
   }
 
   /**
@@ -866,7 +867,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       }
 
       if (
-        program === MEMO_PROGRAM_ADDRESS ||
+        program === LEGACY_MEMO_PROGRAM_ADDRESS_V3 ||
         (program === SYSTEM_PROGRAM_ADDRESS && this._leads(instruction, getAdvanceNonceAccountDiscriminatorBytes()))
       ) {
         continue
@@ -1044,7 +1045,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     instructions.push(...extra)
 
     const rent = options.rent ?? await this._quoteProposalRent(transactionSize, members.length)
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
     const executed = extra.length > 0
 
     return {
