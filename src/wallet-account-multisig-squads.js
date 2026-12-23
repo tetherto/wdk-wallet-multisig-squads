@@ -40,7 +40,7 @@ import {
   getSetComputeUnitPriceDiscriminatorBytes,
   getSetComputeUnitPriceInstructionDataDecoder
 } from '@solana-program/compute-budget'
-import { MEMO_PROGRAM_ADDRESS } from '@solana-program/memo'
+import { LEGACY_MEMO_PROGRAM_ADDRESS_V3 } from '@solana-program/memo'
 import { createKeyPairFromPrivateKeyBytes } from '@solana/keys'
 import { createKeyPairSignerFromBytes, createKeyPairSignerFromPrivateKeyBytes } from '@solana/signers'
 import { getCompiledTransactionMessageDecoder } from '@solana/transaction-messages'
@@ -867,7 +867,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       }
 
       if (
-        program === MEMO_PROGRAM_ADDRESS ||
+        program === LEGACY_MEMO_PROGRAM_ADDRESS_V3 ||
         (program === SYSTEM_PROGRAM_ADDRESS && this._leads(instruction, getAdvanceNonceAccountDiscriminatorBytes()))
       ) {
         continue

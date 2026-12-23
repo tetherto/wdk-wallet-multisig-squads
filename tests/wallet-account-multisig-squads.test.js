@@ -3542,6 +3542,33 @@ describe('WalletAccountMultisigSquads', () => {
       expect(coordinator.confirmProposal).not.toHaveBeenCalled()
     })
 
+    it('lets a memo ride along in the bundle', async () => {
+      const { account, coordinator, confirmed } = await accountWithCoordinator()
+
+      // The SPL Memo program a coordinator's memo goes through.
+      const memo = {
+        programAddress: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+        accounts: [],
+        data: new TextEncoder().encode('two of three, collected off chain')
+      }
+
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER), memo]))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await account.approveProposal(3)
+
+      expect(confirmed).toHaveLength(1)
+    })
+
     it('refuses a bundle costing above the fee ceiling, before it signs', async () => {
       const { account, coordinator } = await accountWithCoordinator({ approveMaxFee: BUNDLE_FEE - 1n })
 
