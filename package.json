@@ -49,7 +49,7 @@
     "@tetherto/wdk-failover-provider": "1.0.0-beta.2",
     "@tetherto/wdk-wallet": "1.0.0-beta.28",
     "@tetherto/wdk-wallet-solana": "1.0.0-beta.24",
-    "bare-node-runtime": "^1.5.2"
+    "bare-wdk-runtime": "^3.0.2"
   },
   "devDependencies": {
     "@solana/functional": "8.3.0",
