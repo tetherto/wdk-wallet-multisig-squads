@@ -31,9 +31,11 @@ import {
 } from '@solana/transaction-messages'
 import { compileTransaction, getTransactionDecoder, isFullySignedTransaction } from '@solana/transactions'
 
-import { AssertionError, MaximumFeeExceededError, NoSuchElementError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { AssertionError, DisposalError, MaximumFeeExceededError, NoSuchElementError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
+
+import { ISignerSolana, PrivateKeySignerSolana, SeedSignerSolana } from '@tetherto/wdk-wallet-solana/signers'
 
 import { lookupTableAccount, rpcRequests, stubSolanaRpc } from './helpers/rpc.js'
 
@@ -623,6 +625,33 @@ function serveValue (value) {
   return { context: { slot: 1 }, value }
 }
 
+/**
+ * A signer bound to no derivation path that does not reveal its key, the way a hardware or custody
+ * signer behaves. It signs through the key of the member TEST_SIGNER.
+ */
+class KeylessSigner extends ISignerSolana {
+  constructor () {
+    super()
+
+    this._inner = new SeedSignerSolana(TEST_SEED_PHRASE, "m/44'/501'/0'/0'")
+    this.disposeCalls = 0
+  }
+
+  get isDerivable () { return false }
+
+  get path () { return null }
+
+  get keyPair () { return null }
+
+  async getAddress () { return await this._inner.getAddress() }
+
+  async sign (message) { return await this._inner.sign(message) }
+
+  async signTransaction (unsignedTx) { return await this._inner.signTransaction(unsignedTx) }
+
+  dispose () { this.disposeCalls++ }
+}
+
 describe('WalletAccountMultisigSquads', () => {
   afterEach(() => {
     jest.restoreAllMocks()
@@ -742,6 +771,67 @@ describe('WalletAccountMultisigSquads', () => {
 
     expect(error).toBeInstanceOf(ValueError)
     expect(error).not.toBeInstanceOf(UnsupportedOperationError)
+  })
+
+  describe('created from a signer', () => {
+    const CONFIG = { provider: TEST_RPC_URL, multisigPdaOrCreateKey: TEST_MULTISIG_PDA }
+
+    it('derives the same member from a seed as the Solana wallet does', async () => {
+      expect(account.path).toBe("m/44'/501'/0'/0'")
+      expect(await account.getSignerAddress()).toBe(TEST_SIGNER)
+    })
+
+    it('has a null path and key pair when the signer exposes neither, and votes as that signer', async () => {
+      const keyless = new WalletAccountMultisigSquads(new KeylessSigner(), CONFIG)
+
+      expect(keyless.path).toBe(null)
+      expect(keyless.keyPair).toBe(null)
+      expect(await keyless.getSignerAddress()).toBe(TEST_SIGNER)
+      expect(await keyless.getAddress()).toBe(TEST_MULTISIG_PDA)
+      expect(await keyless.sign('Dummy message to sign.')).toBe(await account.sign('Dummy message to sign.'))
+    })
+
+    it('has a null path but a key pair when built from a private key', async () => {
+      const privateKey = account.keyPair.privateKey
+      const fromKey = WalletAccountMultisigSquads.fromPrivateKey(privateKey, CONFIG)
+
+      expect(fromKey.path).toBe(null)
+      expect(fromKey.keyPair.privateKey).toEqual(privateKey)
+      expect(fromKey.keyPair.publicKey).toEqual(account.keyPair.publicKey)
+      expect(await fromKey.getSignerAddress()).toBe(TEST_SIGNER)
+    })
+
+    it('leaves a signer it was given untouched on dispose', () => {
+      const signer = new KeylessSigner()
+
+      new WalletAccountMultisigSquads(signer, CONFIG).dispose()
+
+      expect(signer.disposeCalls).toBe(0)
+    })
+
+    it('wipes a signer it was given on dispose when asked to', () => {
+      const signer = new KeylessSigner()
+
+      new WalletAccountMultisigSquads(signer, { ...CONFIG, shouldWipeSignerOnDisposal: true }).dispose()
+
+      expect(signer.disposeCalls).toBe(1)
+    })
+
+    it('wipes the signer it owns on dispose', () => {
+      const fromKey = WalletAccountMultisigSquads.fromPrivateKey(account.keyPair.privateKey, CONFIG)
+
+      fromKey.dispose()
+
+      expect(fromKey.keyPair.privateKey).toBe(null)
+    })
+
+    it('accepts any signer implementation, such as a private-key signer', async () => {
+      const signer = new PrivateKeySignerSolana(account.keyPair.privateKey)
+      const fromSigner = new WalletAccountMultisigSquads(signer, CONFIG)
+
+      expect(fromSigner.path).toBe(null)
+      expect(await fromSigner.getSignerAddress()).toBe(TEST_SIGNER)
+    })
   })
 
   describe('getCreateKey', () => {
@@ -3195,10 +3285,11 @@ describe('WalletAccountMultisigSquads', () => {
     }
 
     it('names the member it derived to the coordinator, and nothing else', async () => {
-      const { account, coordinator, coordinatorConfig } = await accountWithCoordinator()
+      const setup = await accountWithCoordinator()
 
-      expect(account._coordinator).toBe(coordinator)
-      expect(coordinatorConfig).toEqual({ signerAddress: TEST_SIGNER })
+      // Built on first use, from the signer's address.
+      expect(await setup.account._getCoordinator()).toBe(setup.coordinator)
+      expect(setup.coordinatorConfig).toEqual({ signerAddress: TEST_SIGNER })
     })
 
     it('has no coordinator when the configuration names none', async () => {
@@ -3540,6 +3631,66 @@ describe('WalletAccountMultisigSquads', () => {
         )
       )
       expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
+    it('signs a bundle through a signer that does not reveal its key', async () => {
+      const coordinator = {
+        getProposal: jest.fn(async () => null),
+        confirmProposal: jest.fn(async () => {})
+      }
+      let coordinatorConfig = null
+      const account = new WalletAccountMultisigSquads(new KeylessSigner(), {
+        provider: TEST_RPC_URL,
+        multisigPdaOrCreateKey: TEST_MULTISIG_PDA,
+        coordinator: (config) => { coordinatorConfig = config; return coordinator }
+      })
+      const bundle = bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)])
+
+      coordinator.getProposal.mockResolvedValue(bundle)
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await account.approveProposal(3)
+
+      const [[proposalId, signature]] = coordinator.confirmProposal.mock.calls
+
+      expect(coordinatorConfig).toEqual({ signerAddress: TEST_SIGNER })
+      expect(proposalId).toBe('3')
+      expect(await verifySignature(TEST_SIGNER, signature, bundle.messageBytes)).toBe(true)
+    })
+
+    it('refuses to sign a bundle once disposed, even with a signer it does not own', async () => {
+      const signer = new KeylessSigner()
+      const coordinator = { getProposal: jest.fn(async () => bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)])), confirmProposal: jest.fn() }
+      const account = new WalletAccountMultisigSquads(signer, {
+        provider: TEST_RPC_URL,
+        multisigPdaOrCreateKey: TEST_MULTISIG_PDA,
+        coordinator: () => coordinator
+      })
+
+      account.dispose()
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(DisposalError)
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      expect(signer.disposeCalls).toBe(0)
     })
 
     it('lets a memo ride along in the bundle', async () => {
