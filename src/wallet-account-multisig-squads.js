@@ -14,11 +14,12 @@
 
 'use strict'
 
-import { MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { DisposalError, MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
 
 import { WalletAccountSolana } from '@tetherto/wdk-wallet-solana'
+import { PrivateKeySignerSolana, SeedSignerSolana } from '@tetherto/wdk-wallet-solana/signers'
 
 import WalletAccountReadOnlyMultisigSquads, {
   PROPOSAL_DATA_MASK,
@@ -40,11 +41,10 @@ import {
   getSetComputeUnitPriceDiscriminatorBytes,
   getSetComputeUnitPriceInstructionDataDecoder
 } from '@solana-program/compute-budget'
-import { MEMO_PROGRAM_ADDRESS } from '@solana-program/memo'
-import { createKeyPairFromPrivateKeyBytes } from '@solana/keys'
+import { LEGACY_MEMO_PROGRAM_ADDRESS_V3 } from '@solana-program/memo'
 import { createKeyPairSignerFromBytes, createKeyPairSignerFromPrivateKeyBytes } from '@solana/signers'
 import { getCompiledTransactionMessageDecoder } from '@solana/transaction-messages'
-import { getBase64EncodedWireTransaction, isFullySignedTransaction, partiallySignTransaction } from '@solana/transactions'
+import { getBase64EncodedWireTransaction, getTransactionDecoder, getTransactionEncoder, isFullySignedTransaction } from '@solana/transactions'
 
 import {
   ACCOUNT,
@@ -100,6 +100,9 @@ import { getProgramDerivedAddressSync } from './helpers/program-derived-address.
 
 /** @typedef {import('./wallet-account-read-only-multisig-squads.js').MultisigSquadsWalletConfig} MultisigSquadsWalletConfig */
 
+/** @typedef {import('@tetherto/wdk-wallet-solana').SignerOptions} SignerOptions */
+/** @typedef {import('@tetherto/wdk-wallet-solana/signers').ISignerSolana} ISignerSolana */
+
 /**
  * The Squads member permissions, as the bits of a member's mask.
  *
@@ -116,6 +119,8 @@ const DEFAULT = { threshold: 1, timeLock: 0, vaultIndex: 0 }
 const NO_EPHEMERAL_SIGNERS = 0
 const ONE_APPROVAL = 1
 const NO_MEMO = null
+
+const BIP_44_SOL_DERIVATION_PATH_PREFIX = "m/44'/501'"
 
 const BUNDLE_INSTRUCTION = [
   { discriminator: INSTRUCTION_DISCRIMINATOR.proposalApprove, proposal: 2, approver: 1 },
@@ -134,16 +139,35 @@ const MICRO_LAMPORTS_PER_LAMPORT = 1_000_000n
  */
 export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMultisigSquads {
   /**
-   * Creates a new Solana Squads multisig wallet account.
+   * Creates a new Solana Squads multisig wallet account from a seed.
    *
+   * @overload
    * @param {string | Uint8Array} seed - A [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) mnemonic seed phrase, or a raw BIP-32 master seed (16-64 bytes).
    * @param {string} path - The SLIP-0010 derivation path (e.g. "0'/0'").
    * @param {MultisigSquadsWalletConfig} config - The configuration object.
    */
-  constructor (seed, path, config) {
-    const signerAccount = new WalletAccountSolana(seed, path, config)
 
-    super(config)
+  /**
+   * Creates a new Solana Squads multisig wallet account whose member is backed by a signer, such as a private-key,
+   * hardware or custody signer. The signer is wiped on {@link dispose} only if `shouldWipeSignerOnDisposal` is set.
+   *
+   * @overload
+   * @param {ISignerSolana} signer - The member's signer.
+   * @param {MultisigSquadsWalletConfig & SignerOptions} config - The configuration object.
+   */
+  constructor (seedOrSigner, pathOrConfig, config) {
+    const isSeed = typeof seedOrSigner === 'string' || seedOrSigner instanceof Uint8Array
+
+    const [signer, configuration] = isSeed
+      ? [new SeedSignerSolana(seedOrSigner, `${BIP_44_SOL_DERIVATION_PATH_PREFIX}/${pathOrConfig}`), config]
+      : [seedOrSigner, pathOrConfig]
+
+    const signerAccount = new WalletAccountSolana(
+      signer,
+      isSeed ? { ...configuration, shouldWipeSignerOnDisposal: true } : configuration
+    )
+
+    super(configuration)
 
     /**
      * The underlying Solana signer account.
@@ -154,13 +178,33 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     this._signerAccount = signerAccount
 
     /**
-     * The coordinator the approvals are circulated through, undefined when the configuration names
-     * none.
+     * The member's signer. It adds this member's signature to a coordinator's bundle.
+     *
+     * @private
+     * @type {ISignerSolana}
+     */
+    this._signer = signer
+
+    /**
+     * The coordinator the approvals are circulated through, created on first use; undefined when
+     * the configuration names none, or before the account first needs it.
      *
      * @protected
      * @type {IMultisigCoordinator | undefined}
      */
-    this._coordinator = config.coordinator?.({ signerAddress: signerAccount._address })
+    this._coordinator = undefined
+  }
+
+  /**
+   * Creates a new Solana Squads multisig wallet account from a raw private key. The account owns the signer it
+   * creates and wipes it on {@link dispose}.
+   *
+   * @param {string | Uint8Array} privateKey - A 32-byte Ed25519 private key (hex string or bytes), or a 64-byte secret key (base58 string or bytes).
+   * @param {MultisigSquadsWalletConfig} config - The configuration object.
+   * @returns {WalletAccountMultisigSquads} The wallet account.
+   */
+  static fromPrivateKey (privateKey, config) {
+    return new WalletAccountMultisigSquads(new PrivateKeySignerSolana(privateKey), { ...config, shouldWipeSignerOnDisposal: true })
   }
 
   /**
@@ -178,18 +222,20 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   }
 
   /**
-   * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)).
+   * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)),
+   * or null if the account's signer is not bound to a derivation path (e.g. private-key signers).
    *
-   * @type {string}
+   * @type {string | null}
    */
   get path () {
     return this._signerAccount.path
   }
 
   /**
-   * The key pair of the signer account.
+   * The key pair of the signer account, or null if the account's signer does not allow retrieving key material
+   * (e.g. hardware signers).
    *
-   * @type {KeyPair}
+   * @type {KeyPair | null}
    */
   get keyPair () {
     return this._signerAccount.keyPair
@@ -325,7 +371,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       })
     }
 
-    const { hash } = await this._signerAccount.sendTransaction({ instructions: [instruction] })
+    const { hash } = await this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
 
     return { hash }
   }
@@ -393,7 +439,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     const index = this._toProposalIndex(proposalId)
     // A coordinator's bundle may execute the proposal, so its stored transaction is read too.
     // Not the clock, whose decoder throws when the account cannot be read.
-    const voteParts = this._coordinator
+    const voteParts = this._config.coordinator
       ? PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal | PROPOSAL_DATA_MASK.transaction
       : PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal
     const { multisig, proposal, transaction } = await this._getProposal(
@@ -406,7 +452,8 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       throw new ValueError(`The signer ${signerAddress} has already approved the proposal ${index}.`)
     }
 
-    const bundle = await this._coordinator?.getProposal(index.toString())
+    const coordinator = await this._getCoordinator()
+    const bundle = await coordinator?.getProposal(index.toString())
 
     if (bundle) {
       const { approvers, executes, feePayer, fee } =
@@ -443,12 +490,10 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
         }
       }
 
-      const signed = await partiallySignTransaction(
-        [await createKeyPairFromPrivateKeyBytes(this._signerAccount.keyPair.privateKey)], bundle
-      )
+      const signed = await this._signBundle(bundle)
       const complete = isFullySignedTransaction(signed)
 
-      await this._coordinator.confirmProposal(
+      await coordinator.confirmProposal(
         index.toString(), getBase58Decoder().decode(signed.signatures[signerAddress])
       )
 
@@ -489,7 +534,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       instructions.push(execution)
     }
 
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
 
     return {
       proposalId: index.toString(),
@@ -530,6 +575,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     )
 
     const { hash, fee } = await this._signerAccount.sendTransaction({
+      version: 0,
       instructions: [instruction]
     })
 
@@ -602,7 +648,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       ? await this._buildConfigExecuteInstruction(multisig, proposal, transaction, signerAddress, index)
       : await this._buildVaultExecuteInstruction(multisig, proposal, transaction, signerAddress)
 
-    return this._signerAccount.sendTransaction({ instructions: [instruction] })
+    return this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
   }
 
   /**
@@ -783,12 +829,34 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   }
 
   /**
-   * Disposes the wallet account, erasing the private key from the memory.
+   * Disposes the wallet account. The signer is wiped only if the account owns it: one created from a seed or a
+   * private key, or a signer passed with `shouldWipeSignerOnDisposal`; a signer you supplied is otherwise left
+   * untouched.
    *
    * @returns {void} Nothing; the account cannot sign once disposed.
    */
   dispose () {
     this._signerAccount.dispose()
+  }
+
+  /** @private */
+  async _getCoordinator () {
+    if (!this._coordinator && this._config.coordinator) {
+      this._coordinator = this._config.coordinator({ signerAddress: await this.getSignerAddress() })
+    }
+
+    return this._coordinator
+  }
+
+  /** @private */
+  async _signBundle (bundle) {
+    if (this._signerAccount.disposed) {
+      throw new DisposalError('The wallet account has been disposed.')
+    }
+
+    const signed = await this._signer.signTransaction(Uint8Array.from(getTransactionEncoder().encode(bundle)))
+
+    return getTransactionDecoder().decode(signed)
   }
 
   /** @private */
@@ -866,7 +934,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       }
 
       if (
-        program === MEMO_PROGRAM_ADDRESS ||
+        program === LEGACY_MEMO_PROGRAM_ADDRESS_V3 ||
         (program === SYSTEM_PROGRAM_ADDRESS && this._leads(instruction, getAdvanceNonceAccountDiscriminatorBytes()))
       ) {
         continue
@@ -1044,7 +1112,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     instructions.push(...extra)
 
     const rent = options.rent ?? await this._quoteProposalRent(transactionSize, members.length)
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
     const executed = extra.length > 0
 
     return {

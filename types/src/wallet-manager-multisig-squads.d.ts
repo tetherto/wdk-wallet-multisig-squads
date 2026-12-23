@@ -1,7 +1,7 @@
 /**
  * Wallet manager for Solana Squads multisig wallets.
  */
-export default class WalletManagerMultisigSquads extends WalletManager {
+export default class WalletManagerMultisigSquads extends WalletManager<import("@tetherto/wdk-wallet").ISigner> {
     /**
      * Creates a new wallet manager for Solana Squads multisig wallets.
      *
