@@ -2640,6 +2640,73 @@ describe('WalletAccountReadOnlyMultisigSquads', () => {
     })
   })
 
+  describe('quoteApproveProposal', () => {
+    /**
+     * Builds a read-only account whose RPC serves the multisig and the proposal that
+     * quoting an approval reads.
+     *
+     * @param {Object|null} proposal - The proposal account, or null to report it missing.
+     * @returns {{ account: WalletAccountReadOnlyMultisigSquads, rpc: Object }}
+     */
+    function mockApproveQuote (proposal = proposalAccountValue({ approved: [MEMBER_A] })) {
+      const account = new WalletAccountReadOnlyMultisigSquads({
+        provider: TEST_RPC_URL,
+        multisigPdaOrCreateKey: TEST_MULTISIG_PDA
+      })
+
+      const rpc = stubSolanaRpc({
+        getMultipleAccounts: () => ({
+          context: { slot: 1 },
+          value: [
+            multisigAccountValue({
+              members: [{ address: MEMBER_A }, { address: MEMBER_B }],
+              threshold: 2
+            }),
+            proposal
+          ]
+        })
+      })
+
+      return { account, rpc }
+    }
+
+    it('quotes the base fee of the vote, one signature', async () => {
+      const { account } = mockApproveQuote()
+
+      expect(await account.quoteApproveProposal(1)).toEqual({ fee: 5000n })
+    })
+
+    it('reads the multisig and the proposal in one request', async () => {
+      const { account, rpc } = mockApproveQuote()
+
+      await account.quoteApproveProposal(1)
+
+      expect(rpcRequests(rpc, 'getMultipleAccounts')).toHaveLength(1)
+      expect(rpcRequests(rpc, 'getMultipleAccounts')[0][0]).toHaveLength(2)
+    })
+
+    it('throws NoSuchElementError when no proposal exists at that id', async () => {
+      const { account } = mockApproveQuote(null)
+
+      await expect(account.quoteApproveProposal(1)).rejects.toThrow(NoSuchElementError)
+      await expect(account.quoteApproveProposal(1)).rejects.toThrow(/no proposal at index 1/)
+    })
+
+    it('throws naming the offending id', async () => {
+      const { account } = mockApproveQuote()
+
+      await expect(account.quoteApproveProposal(-1)).rejects.toThrow(/Invalid proposal id -1/)
+    })
+
+    it('requires a provider', async () => {
+      const account = new WalletAccountReadOnlyMultisigSquads({
+        multisigPdaOrCreateKey: TEST_MULTISIG_PDA
+      })
+
+      await expect(account.quoteApproveProposal(1)).rejects.toThrow(ProviderRequiredError)
+    })
+  })
+
   describe('unsupported operations', () => {
     let account
 

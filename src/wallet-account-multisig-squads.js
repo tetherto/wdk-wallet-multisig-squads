@@ -502,6 +502,46 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   }
 
   /**
+   * Quotes the costs of an approve proposal operation, before anything is signed.
+   *
+   * Without a coordinator, or when it holds no bundle for the proposal, this is the member's own
+   * vote, as the read-only account quotes it. When it holds one, the quote is what that bundle
+   * charges its fee payer, priced from its own bytes the way `approveMaxFee` prices it: a signature
+   * fee for every signer it needs, plus its priority price times the compute unit limit it names.
+   * A bundle that sets a priority price without a limit cannot be priced that way, so it is quoted
+   * by the cluster instead. The bundle's fee payer need not be this member.
+   *
+   * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
+   * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+   * @throws {ProviderRequiredError} The wallet must be connected to a provider.
+   * @throws {NoSuchElementError} A proposal must exist at that id.
+   * @throws {ValueError} A coordinator's bundle must be one `approveProposal` could read: every instruction must vote on or execute this proposal, beside a compute budget, a memo and a nonce advance, read by static accounts.
+   */
+  async quoteApproveProposal (proposalId) {
+    const index = this._toProposalIndex(proposalId)
+    const bundle = await this._coordinator?.getProposal(index.toString())
+
+    if (!bundle) {
+      return super.quoteApproveProposal(proposalId)
+    }
+
+    const { multisig, proposal } = await this._getProposal(
+      index,
+      PROPOSAL_DATA_MASK.multisig | PROPOSAL_DATA_MASK.proposal
+    )
+
+    if (!proposal.exists) {
+      throw new NoSuchElementError(
+        `The multisig ${multisig.address} has no proposal at index ${index}.`
+      )
+    }
+
+    const { fee } = await this._decodeBundle(bundle, multisig.address, proposal.address)
+
+    return { fee: fee ?? await this._quoteMessage(bundle) }
+  }
+
+  /**
    * Rejects a pending transaction proposal.
    *
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.

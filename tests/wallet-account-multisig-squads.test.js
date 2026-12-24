@@ -3480,6 +3480,107 @@ describe('WalletAccountMultisigSquads', () => {
       await expect(account.approveProposal(3)).resolves.toMatchObject({ status: 'pending' })
     })
 
+    describe('quoteApproveProposal', () => {
+      /**
+       * Serves the multisig and the proposal a quote reads, and the cluster's own quote.
+       */
+      function stubQuote () {
+        return stubSolanaRpc({
+          getMultipleAccounts: () => serveValue([
+            multisigAccountValue(
+              [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+              { threshold: 2, transactionIndex: 7n }
+            ),
+            proposalAccountValue({})
+          ]),
+          getFeeForMessage: () => serveValue(BUNDLE_FEE)
+        })
+      }
+
+      it('quotes the member\'s own vote when the coordinator holds no bundle', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        stubQuote()
+
+        expect(await account.quoteApproveProposal(3)).toEqual({ fee: SIGNATURE_FEE })
+        expect(coordinator.getProposal).toHaveBeenCalledWith('3')
+      })
+
+      it('prices a bundle from its own compute budget, without signing it', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([
+          computeUnitPrice(1_000_000n),
+          computeUnitLimit(300_000),
+          approvalOf(TEST_SIGNER)
+        ]))
+
+        const rpc = stubQuote()
+
+        expect(await account.quoteApproveProposal(3)).toEqual({ fee: 305_000n })
+        expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+        expect(rpcRequests(rpc, 'getFeeForMessage')).toEqual([])
+        expect(rpcRequests(rpc, 'sendTransaction')).toEqual([])
+      })
+
+      it('quotes a signature fee for every signer the bundle needs', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([
+          approvalOf(TEST_SIGNER),
+          approvalOf(OTHER_MEMBER)
+        ]))
+
+        stubQuote()
+
+        expect(await account.quoteApproveProposal(3)).toEqual({ fee: 2n * SIGNATURE_FEE })
+      })
+
+      it('asks the cluster when the bundle sets a priority price without a limit', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([
+          computeUnitPrice(9_279_639n),
+          approvalOf(TEST_SIGNER)
+        ]))
+
+        const rpc = stubQuote()
+
+        expect(await account.quoteApproveProposal(3)).toEqual({ fee: BUNDLE_FEE })
+        expect(rpcRequests(rpc, 'getFeeForMessage')).toHaveLength(1)
+        expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      })
+
+      it('refuses a bundle that approveProposal would refuse to read', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([
+          approvalOf(TEST_SIGNER),
+          approvalOf(TEST_SIGNER, TEST_PROPOSAL_PDA_4)
+        ]))
+
+        stubQuote()
+
+        await expect(account.quoteApproveProposal(3)).rejects.toThrow(ValueError)
+        expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      })
+
+      it('throws when no proposal exists at that id', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER)]))
+
+        stubSolanaRpc({
+          getMultipleAccounts: () => serveValue([
+            multisigAccountValue([{ address: TEST_SIGNER, mask: 7 }], { threshold: 1, transactionIndex: 7n }),
+            null
+          ])
+        })
+
+        await expect(account.quoteApproveProposal(3)).rejects.toThrow(NoSuchElementError)
+      })
+    })
+
     it('refuses a bundle carrying a vote on another proposal', async () => {
       const { account, coordinator } = await accountWithCoordinator()
 

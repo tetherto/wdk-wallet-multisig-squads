@@ -416,6 +416,16 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      */
     quoteTransfer(transferOptions: TransferOptions, config?: MultisigSquadsWalletConfig): Promise<Omit<TransactionResult, "hash">>;
     /**
+     * Quotes the costs of an approve proposal operation: the member's own vote, one signature.
+     * Executing in the same transaction with `autoExecute` adds no signature, so it costs the same.
+     *
+     * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
+     * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+     * @throws {ProviderRequiredError} The wallet must be connected to a provider.
+     * @throws {NoSuchElementError} A proposal must exist at that id.
+     */
+    quoteApproveProposal(proposalId: number | bigint | string): Promise<Omit<TransactionResult, "hash">>;
+    /**
      * Quotes the costs of an execute proposal operation.
      *
      * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
