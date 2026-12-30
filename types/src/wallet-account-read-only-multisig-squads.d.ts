@@ -242,14 +242,6 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      */
     constructor(config: MultisigSquadsWalletReadOnlyConfig);
     /**
-     * The multisig Squads configuration. It carries the signing fields too when a signing
-     * account owns it, or when one derived this account through `_withConfig`.
-     *
-     * @protected
-     * @type {MultisigSquadsWalletConfig}
-     */
-    protected _config: MultisigSquadsWalletConfig;
-    /**
      * The address of the Squads program to operate against.
      *
      * @protected

@@ -28,6 +28,7 @@ import { PublicKey, TransactionInstruction, TransactionMessage, SystemProgram } 
 import { getBase58Decoder, getBase58Encoder, getU64Encoder } from '@solana/codecs'
 
 import { address, getProgramDerivedAddress } from '@solana/addresses'
+import { createNoopSigner } from '@solana/signers'
 import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
@@ -664,7 +665,7 @@ describe('wire format', () => {
 
       if (createAta) {
         instructions.push(getCreateAssociatedTokenIdempotentInstruction({
-          ata: destination, mint, owner: address(RECIPIENT), payer: address(vault)
+          ata: destination, mint, owner: address(RECIPIENT), payer: createNoopSigner(address(vault))
         }))
       }
 
@@ -1069,7 +1070,7 @@ describe('wire format', () => {
           ata: destination,
           mint,
           owner: address(RECIPIENT),
-          payer: address(vault)
+          payer: createNoopSigner(address(vault))
         }))
       }
 

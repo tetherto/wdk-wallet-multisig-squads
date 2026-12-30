@@ -37,6 +37,8 @@
 /** @typedef {import('@solana/signers').KeyPairSigner} KeyPairSigner */
 /** @typedef {import('@tetherto/wdk-wallet-solana').SolanaTransaction} SolanaTransaction */
 /** @typedef {import('./wallet-account-read-only-multisig-squads.js').MultisigSquadsWalletConfig} MultisigSquadsWalletConfig */
+/** @typedef {import('@tetherto/wdk-wallet-solana').SignerOptions} SignerOptions */
+/** @typedef {import('@tetherto/wdk-wallet-solana/signers').ISignerSolana} ISignerSolana */
 /**
  * The Squads member permissions, as the bits of a member's mask.
  *
@@ -55,6 +57,15 @@ export const PERMISSION: {
  */
 export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMultisigSquads implements IWalletAccountMultisig, IMultisigOwnerManagement {
     /**
+     * Creates a new Solana Squads multisig wallet account from a raw private key. The account owns the signer it
+     * creates and wipes it on {@link dispose}.
+     *
+     * @param {string | Uint8Array} privateKey - A 32-byte Ed25519 private key (hex string or bytes), or a 64-byte secret key (base58 string or bytes).
+     * @param {MultisigSquadsWalletConfig} config - The configuration object.
+     * @returns {WalletAccountMultisigSquads} The wallet account.
+     */
+    static fromPrivateKey(privateKey: string | Uint8Array, config: MultisigSquadsWalletConfig): WalletAccountMultisigSquads;
+    /**
      * Builds the signer a multisig is created with, from the secret its create key derives from.
      *
      * @param {string | Uint8Array} createKeySecret - The create key's secret. Base58 or raw bytes, either a 32-byte private key or a 64-byte keypair.
@@ -62,13 +73,23 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     static getCreateKeySigner(createKeySecret: string | Uint8Array): Promise<KeyPairSigner>;
     /**
-     * Creates a new Solana Squads multisig wallet account.
+     * Creates a new Solana Squads multisig wallet account from a seed.
      *
+     * @overload
      * @param {string | Uint8Array} seed - A [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) mnemonic seed phrase, or a raw BIP-32 master seed (16-64 bytes).
      * @param {string} path - The SLIP-0010 derivation path (e.g. "0'/0'").
      * @param {MultisigSquadsWalletConfig} config - The configuration object.
      */
     constructor(seed: string | Uint8Array, path: string, config: MultisigSquadsWalletConfig);
+    /**
+     * Creates a new Solana Squads multisig wallet account whose member is backed by a signer, such as a private-key,
+     * hardware or custody signer. The signer is wiped on {@link dispose} only if `shouldWipeSignerOnDisposal` is set.
+     *
+     * @overload
+     * @param {ISignerSolana} signer - The member's signer.
+     * @param {MultisigSquadsWalletConfig & SignerOptions} config - The configuration object.
+     */
+    constructor(signer: ISignerSolana, config: MultisigSquadsWalletConfig & SignerOptions);
     /**
      * The underlying Solana signer account.
      *
@@ -77,25 +98,34 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     protected _signerAccount: WalletAccountSolana;
     /**
-     * The coordinator the approvals are circulated through, undefined when the configuration names
-     * none.
+     * The member's signer. It adds this member's signature to a coordinator's bundle.
+     *
+     * @private
+     * @type {ISignerSolana}
+     */
+    private _signer;
+    /**
+     * The coordinator the approvals are circulated through, created on first use; undefined when
+     * the configuration names none, or before the account first needs it.
      *
      * @protected
      * @type {IMultisigCoordinator | undefined}
      */
     protected _coordinator: IMultisigCoordinator | undefined;
     /**
-     * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)).
+     * The derivation path of this account (see [SLIP-0010](https://slips.readthedocs.io/en/latest/slip-0010/)),
+     * or null if the account's signer is not bound to a derivation path (e.g. private-key signers).
      *
-     * @type {string}
+     * @type {string | null}
      */
-    get path(): string;
+    get path(): string | null;
     /**
-     * The key pair of the signer account.
+     * The key pair of the signer account, or null if the account's signer does not allow retrieving key material
+     * (e.g. hardware signers).
      *
-     * @type {KeyPair}
+     * @type {KeyPair | null}
      */
-    get keyPair(): KeyPair;
+    get keyPair(): KeyPair | null;
     /**
      * Returns the address of the member this account votes and proposes as.
      *
@@ -238,11 +268,17 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     toReadOnlyAccount(): Promise<WalletAccountReadOnlyMultisigSquads>;
     /**
-     * Disposes the wallet account, erasing the private key from the memory.
+     * Disposes the wallet account. The signer is wiped only if the account owns it: one created from a seed or a
+     * private key, or a signer passed with `shouldWipeSignerOnDisposal`; a signer you supplied is otherwise left
+     * untouched.
      *
      * @returns {void} Nothing; the account cannot sign once disposed.
      */
     dispose(): void;
+    /** @private */
+    private _getCoordinator;
+    /** @private */
+    private _signBundle;
     /** @private */
     private _proposeVaultTransaction;
     /** @private */
@@ -325,5 +361,7 @@ export type KeyPair = import("@tetherto/wdk-wallet").KeyPair;
 export type KeyPairSigner = import("@solana/signers").KeyPairSigner;
 export type SolanaTransaction = import("@tetherto/wdk-wallet-solana").SolanaTransaction;
 export type MultisigSquadsWalletConfig = import("./wallet-account-read-only-multisig-squads.js").MultisigSquadsWalletConfig;
+export type SignerOptions = import("@tetherto/wdk-wallet-solana").SignerOptions;
+export type ISignerSolana = import("@tetherto/wdk-wallet-solana/signers").ISignerSolana;
 import WalletAccountReadOnlyMultisigSquads from './wallet-account-read-only-multisig-squads.js';
 import { WalletAccountSolana } from '@tetherto/wdk-wallet-solana';

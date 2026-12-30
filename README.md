@@ -57,6 +57,7 @@ account.dispose()
 ## Key Capabilities
 
 - **Seed-Derived Accounts**: Derive multisig accounts from a BIP-39 seed phrase using SLIP-0010 paths
+- **Any Member Signer**: Back the member with a private-key, hardware or custody signer instead of a seed
 - **Create Multisig**: Deploy a new Squads multisig with configurable members and threshold
 - **Propose / Approve / Reject / Execute**: Full multisig transaction lifecycle
 - **Transfers**: Propose native SOL and SPL token transfers through the multisig vault
@@ -69,6 +70,36 @@ account.dispose()
 > multisig interface (`IMultisigMessageSigning`), and Solana has no message-signing primitive a
 > program-derived address could use, so the module leaves the addon out rather than stubbing it.
 > `sign(message)` still signs with the member's own key.
+
+## Accounts from a Signer
+
+`WalletAccountMultisigSquads` has two constructor forms, and a shortcut for a raw private key:
+
+- `new WalletAccountMultisigSquads(seed, path, config)`: the member is derived from a seed (SLIP-0010)
+- `new WalletAccountMultisigSquads(signer, config)`: the member is backed by any `ISignerSolana`, such as a hardware wallet, an MPC or custody provider, or a backend signer
+- `WalletAccountMultisigSquads.fromPrivateKey(privateKey, config)`: the member is backed by a raw private key
+
+Two things to keep in mind with a signer:
+
+- `path` is `null` when the signer is not derived from a seed (e.g. a private-key or custody signer), and `keyPair` is `null` when the signer does not expose its key material.
+- `dispose()` wipes the signer only if the account owns it: one created from a seed or with `fromPrivateKey`, or a signer passed with `shouldWipeSignerOnDisposal: true`. A signer you supplied is otherwise left for you to dispose.
+
+Approvals collected through a coordinator are signed by the signer too, so they work with signers that never reveal their key.
+
+```javascript
+import { WalletAccountMultisigSquads } from '@tetherto/wdk-wallet-multisig-squads'
+
+// Any ISignerSolana implementation (hardware wallet, MPC provider, backend signer, ...)
+const signer = new MyCustodySigner({ /* ... */ })
+
+const account = new WalletAccountMultisigSquads(signer, {
+  provider: 'https://api.devnet.solana.com',
+  multisigPdaOrCreateKey: '<existing multisig address>'
+})
+
+console.log(account.path) // null
+console.log(await account.getSignerAddress())
+```
 
 ## Transaction Options
 

@@ -23,6 +23,7 @@ import { address, getAddressEncoder, isOffCurveAddress } from '@solana/addresses
 import { getBase58Decoder, getBase58Encoder, getBase64Encoder, getU64Encoder } from '@solana/codecs'
 import { isSignature } from '@solana/keys'
 import { AccountRole } from '@solana/instructions'
+import { createNoopSigner } from '@solana/signers'
 import { SYSTEM_PROGRAM_ADDRESS, getTransferSolInstructionDataEncoder } from '@solana-program/system'
 import { SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars'
 import {
@@ -1218,7 +1219,7 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
           ata: destination,
           mint,
           owner: recipient,
-          payer: vaultPda
+          payer: createNoopSigner(vaultPda)
         })
       )
     }
