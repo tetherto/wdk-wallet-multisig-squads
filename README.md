@@ -172,8 +172,10 @@ What the account does with what you return, which is the part you can rely on:
   to `confirmProposal`. It broadcasts as well when that signature fills the last empty slot.
 - It reads the transaction for `confirmations`, counting the approvals of this proposal it carries
   plus any the cluster already holds, and for `status`, which follows an execution riding along.
-- It refuses a bundle carrying no approval by this member, and one carrying any member's twice,
-  since Squads rejects the duplicate and takes the whole batch with it.
+- It refuses a bundle carrying no approval by this member, one carrying any member's twice, and
+  one carrying an approval the chain has already recorded, since Squads rejects the repeat and
+  takes the whole batch with it. When a member votes outside the bundle, recompile it without that
+  member, or answer null.
 - It refuses a bundle that executes the proposal when the stored message would need any signer
   other than the vault and its ephemeral signers, or when the transaction account cannot be read
   to check. Squads would take the member's signature on the bundle for such a signer. The same
