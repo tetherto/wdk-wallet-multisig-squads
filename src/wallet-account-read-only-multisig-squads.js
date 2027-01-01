@@ -328,9 +328,8 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      * account owns it, or when one derived this account through `_withConfig`.
      *
      * @protected
-     * @type {MultisigSquadsWalletConfig}
      */
-    this._config = config
+    this._config = /** @type {MultisigSquadsWalletConfig} */ (config)
 
     /**
      * The address of the Squads program to operate against.
