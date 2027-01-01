@@ -91,6 +91,12 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     get path(): string;
     /**
+     * True if the wallet account has been disposed.
+     *
+     * @type {boolean}
+     */
+    get disposed(): boolean;
+    /**
      * The key pair of the signer account.
      *
      * @type {KeyPair}

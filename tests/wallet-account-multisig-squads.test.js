@@ -729,7 +729,11 @@ describe('WalletAccountMultisigSquads', () => {
   })
 
   it('disposes the signer key, so the account can no longer sign', async () => {
+    expect(account.disposed).toBe(false)
+
     account.dispose()
+
+    expect(account.disposed).toBe(true)
 
     await expect(account.sign('hello'))
       .rejects.toThrow('The wallet account has been disposed.')
