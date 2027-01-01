@@ -19,6 +19,7 @@ import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals
 import { ProviderRequiredError, ValueError } from '@tetherto/wdk-wallet'
 
 import WalletManagerMultisigSquads, {
+  DisposalError,
   WalletAccountMultisigSquads
 } from '@tetherto/wdk-wallet-multisig-squads'
 
@@ -259,8 +260,7 @@ describe('WalletManagerMultisigSquads', () => {
       wallet.dispose()
 
       expect(wallet.disposed).toBe(true)
-      await expect(account.sign('after dispose'))
-        .rejects.toThrow('The wallet account has been disposed.')
+      await expect(account.sign('after dispose')).rejects.toThrow(DisposalError)
       expect(await (await wallet.getAccount()).sign('after dispose')).toBe(SIGNATURE_0)
     })
 
