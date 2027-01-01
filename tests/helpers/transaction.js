@@ -23,7 +23,8 @@ import { getTransactionDecoder } from '@solana/transactions'
 
 /**
  * Decodes the instructions of a submitted transaction, resolving every account index to its
- * address and the signer and writable flags the message header implies.
+ * address and the signer and writable flags the message header implies. Throws unless the
+ * transaction is version 0, which is what every send should be.
  *
  * @param {string} base64Transaction - The wire transaction, as passed to `sendTransaction`.
  * @returns {Object[]} For each instruction, its `programAddress`, its `accounts` (`address`, `signer`, `writable`) and its `data`.
@@ -31,6 +32,10 @@ import { getTransactionDecoder } from '@solana/transactions'
 export function submittedInstructions (base64Transaction) {
   const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(base64Transaction))
   const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes)
+
+  if (message.version !== 0) {
+    throw new Error(`The submitted transaction is version ${message.version} rather than 0.`)
+  }
 
   const { numSignerAccounts, numReadonlySignerAccounts, numReadonlyNonSignerAccounts } = message.header
   const accounts = message.staticAccounts.map((address, index) => ({
