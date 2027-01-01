@@ -180,8 +180,9 @@ What the account does with what you return, which is the part you can rely on:
   check guards `executeProposal` and `autoExecute`.
 - It refuses anything else in the bundle. Every Squads instruction must vote on or execute this
   proposal of this multisig, and the only other programs allowed to ride along are the compute
-  budget, the memo and a System nonce advance. A member signs the whole message, so this is what
-  keeps its signature off instructions it never agreed to.
+  budget, the classic memo program (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) and a System nonce
+  advance. A member signs the whole message, so this is what keeps its signature off instructions
+  it never agreed to.
 - It prices the bundle from its own compute budget before signing and refuses above
   `approveMaxFee`. A compute budget instruction is allowed through, except the deprecated unit
   request that carries a fee of its own, and it is what buys a priority fee, so the ceiling is what

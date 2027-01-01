@@ -3540,7 +3540,7 @@ describe('WalletAccountMultisigSquads', () => {
 
       await expect(account.approveProposal(3)).rejects.toThrow(
         new ValueError(
-          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} carries an instruction for the program ${SYSTEM_PROGRAM}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo and a nonce advance.`
+          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} carries an instruction for the program ${SYSTEM_PROGRAM}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo through MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr and a nonce advance.`
         )
       )
       expect(coordinator.confirmProposal).not.toHaveBeenCalled()

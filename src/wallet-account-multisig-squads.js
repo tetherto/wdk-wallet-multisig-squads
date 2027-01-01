@@ -884,7 +884,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
       if (program !== this._programId) {
         throw new ValueError(
-          `The bundle the coordinator holds for the proposal ${proposalAddress} carries an instruction for the program ${program}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo and a nonce advance.`
+          `The bundle the coordinator holds for the proposal ${proposalAddress} carries an instruction for the program ${program}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo through ${LEGACY_MEMO_PROGRAM_ADDRESS_V3} and a nonce advance.`
         )
       }
 
