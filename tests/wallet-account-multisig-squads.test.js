@@ -38,10 +38,11 @@ import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet
 import { lookupTableAccount, rpcRequests, stubSolanaRpc } from './helpers/rpc.js'
 
 import WalletManagerMultisigSquads, {
-  WalletAccountMultisigSquads,
-  WalletAccountReadOnlyMultisigSquads,
+  DisposalError,
   PERMISSION,
-  SQUADS_PROGRAM_ADDRESS
+  SQUADS_PROGRAM_ADDRESS,
+  WalletAccountMultisigSquads,
+  WalletAccountReadOnlyMultisigSquads
 } from '@tetherto/wdk-wallet-multisig-squads'
 
 const TEST_SEED_PHRASE =
@@ -736,7 +737,7 @@ describe('WalletAccountMultisigSquads', () => {
     expect(account.disposed).toBe(true)
 
     await expect(account.sign('hello'))
-      .rejects.toThrow('The wallet account has been disposed.')
+      .rejects.toThrow(DisposalError)
   })
 
   it('separates a malformed proposal from what the protocol cannot do', async () => {
@@ -3571,6 +3572,38 @@ describe('WalletAccountMultisigSquads', () => {
       await account.approveProposal(3)
 
       expect(confirmed).toHaveLength(1)
+    })
+
+    it('refuses to sign when disposed while the coordinator answers', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockImplementation(async () => {
+        account.dispose()
+
+        return bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)])
+      })
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(DisposalError)
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
+    it('refuses to vote once disposed, before it asks the coordinator', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      account.dispose()
+
+      await expect(account.approveProposal(3)).rejects.toThrow(DisposalError)
+      expect(coordinator.getProposal).not.toHaveBeenCalled()
     })
 
     it('refuses a bundle costing above the fee ceiling, before it signs', async () => {

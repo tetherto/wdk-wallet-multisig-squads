@@ -14,7 +14,7 @@
 
 'use strict'
 
-import { MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { DisposalError, MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
 
@@ -397,8 +397,13 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
    * @throws {ValueError} The signer must not have approved the proposal already, an execution it runs, in the same transaction or in a coordinator's bundle, must run a stored message that needs no signer but the vault and its ephemeral signers, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
    * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
+   * @throws {DisposalError} The account must not have been disposed.
    */
   async approveProposal (proposalId, { memo, autoExecute } = {}) {
+    if (this.disposed) {
+      throw new DisposalError('The wallet account has been disposed.')
+    }
+
     const index = this._toProposalIndex(proposalId)
     // A coordinator's bundle may execute the proposal, so its stored transaction is read too.
     // Not the clock, whose decoder throws when the account cannot be read.
@@ -450,6 +455,11 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
         if (fee > BigInt(approveMaxFee)) {
           throw new MaximumFeeExceededError('Exceeded maximum fee cost for the approve operation.')
         }
+      }
+
+      // The account may have been disposed while the coordinator answered.
+      if (this.disposed) {
+        throw new DisposalError('The wallet account has been disposed.')
       }
 
       const signed = await partiallySignTransaction(
