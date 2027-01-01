@@ -3606,6 +3606,57 @@ describe('WalletAccountMultisigSquads', () => {
       expect(coordinator.getProposal).not.toHaveBeenCalled()
     })
 
+    it('signs a legacy bundle', async () => {
+      const { account, coordinator, confirmed } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(compileTransaction(pipe(
+        createTransactionMessage({ version: 'legacy' }),
+        (m) => setTransactionMessageFeePayer(TEST_SIGNER, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(BUNDLE_BLOCKHASH, m),
+        (m) => appendTransactionMessageInstructions([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)], m)
+      )))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      const result = await account.approveProposal(3)
+
+      expect(result.pendingConfirmations).toBe(1)
+      expect(confirmed).toHaveLength(1)
+    })
+
+    it('refuses a version 1 bundle, before it signs', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(compileTransaction(pipe(
+        createTransactionMessage({ version: 1 }),
+        (m) => setTransactionMessageFeePayer(TEST_SIGNER, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(BUNDLE_BLOCKHASH, m),
+        (m) => appendTransactionMessageInstructions([approvalOf(TEST_SIGNER)], m)
+      )))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue([{ address: TEST_SIGNER, mask: 7 }], { transactionIndex: 7n }),
+          proposalAccountValue({})
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} is a version 1 transaction, and this account can only read a legacy or a version 0 one.`
+        )
+      )
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
     it('refuses a bundle costing above the fee ceiling, before it signs', async () => {
       const { account, coordinator } = await accountWithCoordinator({ approveMaxFee: BUNDLE_FEE - 1n })
 

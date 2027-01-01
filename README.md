@@ -197,10 +197,11 @@ What the account does with what you return, which is the part you can rely on:
   about to sign.
 
 > [!IMPORTANT]
-> The transaction must be compiled. A signature covers the message bytes, so those bytes have to
-> exist before anyone signs and must not change afterwards, which fixes the approver set, the fee
-> payer and the lifetime at the moment you compile. Everything beyond that is yours: how members
-> reach each other, what keeps the bytes valid while they do, and when to give up on a batch.
+> The transaction must be compiled, as a legacy or a version 0 one. A signature covers the message
+> bytes, so those bytes have to exist before anyone signs and must not change afterwards, which
+> fixes the approver set, the fee payer and the lifetime at the moment you compile. Everything
+> beyond that is yours: how members reach each other, what keeps the bytes valid while they do, and
+> when to give up on a batch.
 
 > [!WARNING]
 > A signature covers the whole transaction, never one instruction, so a member that signs

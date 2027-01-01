@@ -397,6 +397,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
    * @throws {ValueError} The signer must not have approved the proposal already, an execution it runs, in the same transaction or in a coordinator's bundle, must run a stored message that needs no signer but the vault and its ephemeral signers, a coordinator's bundle must carry this signer's approval and no member's twice, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
    * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
+   * @throws {ValueError} A coordinator's bundle must also be a legacy or a version 0 transaction.
    * @throws {DisposalError} The account must not have been disposed.
    */
   async approveProposal (proposalId, { memo, autoExecute } = {}) {
@@ -813,8 +814,15 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
   /** @private */
   async _decodeBundle (bundle, multisigAddress, proposalAddress) {
-    const { header, instructions, staticAccounts, addressTableLookups } =
-      getCompiledTransactionMessageDecoder().decode(bundle.messageBytes)
+    const message = getCompiledTransactionMessageDecoder().decode(bundle.messageBytes)
+
+    if (message.version !== 'legacy' && message.version !== 0) {
+      throw new ValueError(
+        `The bundle the coordinator holds for the proposal ${proposalAddress} is a version ${message.version} transaction, and this account can only read a legacy or a version 0 one.`
+      )
+    }
+
+    const { header, instructions, staticAccounts, addressTableLookups } = message
     const lookups = addressTableLookups ?? []
     const accounts = [...staticAccounts]
 
