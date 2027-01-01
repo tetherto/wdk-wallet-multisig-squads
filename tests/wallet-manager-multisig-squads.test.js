@@ -251,6 +251,19 @@ describe('WalletManagerMultisigSquads', () => {
         .rejects.toThrow('The wallet account has been disposed.')
     })
 
+    it('should dispose an account it handed out after an earlier dispose', async () => {
+      wallet.dispose()
+
+      const account = await wallet.getAccount()
+
+      wallet.dispose()
+
+      expect(wallet.disposed).toBe(true)
+      await expect(account.sign('after dispose'))
+        .rejects.toThrow('The wallet account has been disposed.')
+      expect(await (await wallet.getAccount()).sign('after dispose')).toBe(SIGNATURE_0)
+    })
+
     it('should clear the account cache', async () => {
       await wallet.getAccount()
 

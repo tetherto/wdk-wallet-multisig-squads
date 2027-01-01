@@ -120,4 +120,20 @@ export default class WalletManagerMultisigSquads extends WalletManager {
       fast: (fee * FEE_RATE_MULTIPLIER.fast) / 100n
     }
   }
+
+  /**
+   * Disposes the wallet accounts, erasing their private keys from memory. It can be called again
+   * to dispose an account handed out after an earlier call.
+   *
+   * @returns {void} Nothing; the accounts cannot sign once disposed.
+   */
+  dispose () {
+    for (const account of Object.values(this._accounts)) {
+      account.dispose()
+    }
+
+    this._accounts = Object.create(null)
+
+    super.dispose()
+  }
 }
