@@ -862,7 +862,7 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
   /**
    * Quotes the costs of a propose operation.
    *
-   * @param {SolanaTransaction} tx - The transaction to quote, either arm of `SolanaTransaction`.
+   * @param {Exclude<SolanaTransaction, string>} tx - The transaction to quote, either `{ to, value }` or a message carrying `instructions`.
    * @param {MultisigSquadsWalletConfig} [config] - An optional config override, merged over this account's configuration.
    * @returns {Promise<Omit<TransactionResult, 'hash'>>} The transaction quote, in lamports. Sized from the message the proposal would store, so it is exact for any transaction `propose` accepts.
    * @throws {ProviderRequiredError} The wallet must be connected to a provider.
@@ -1116,9 +1116,9 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
    *
    * @protected
    * @param {Address} vaultPda - The vault the instructions execute from.
-   * @param {SolanaTransaction} tx - The transaction to propose.
+   * @param {Exclude<SolanaTransaction, string>} tx - The transaction to propose.
    * @returns {CompilableInstruction[]} The instructions, in kit's shape.
-   * @throws {ValueError} The transaction must be one arm of `SolanaTransaction`, must carry at least one instruction, must name the vault as its fee payer, and must require no signature the vault cannot give.
+   * @throws {ValueError} The transaction must be either `{ to, value }` or a message carrying `instructions`, must carry at least one instruction, must name the vault as its fee payer, and must require no signature the vault cannot give.
    */
   _toProposedInstructions (vaultPda, tx) {
     if (tx && tx.to !== undefined && tx.value !== undefined) {

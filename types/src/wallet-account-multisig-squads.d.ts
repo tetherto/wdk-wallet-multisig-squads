@@ -146,11 +146,11 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      * Proposes a transaction to the multisig, open for voting. `tx` is either `{ to, value }` for a
      * SOL transfer or a message carrying `instructions`, which the vault executes as they stand.
      *
-     * @param {SolanaTransaction} tx - The transaction to propose.
+     * @param {Exclude<SolanaTransaction, string>} tx - The transaction to propose.
      * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `vaultIndex` names the vault to spend from (default: 0). `autoExecute` executes the proposal in the same transaction only when it can: threshold 1, no time lock, and a signer holding both vote and execute. Where it cannot, it goes inert and the result's `status` stays `'pending'` rather than throwing. `memo` is recorded on chain with the creation.
      * @returns {Promise<MultisigSquadsProposalResult>} The proposal result. `transaction.fee` is the network fee plus the rent the transaction and proposal accounts lock up, the same basis the quotes use.
      */
-    propose(tx: SolanaTransaction, { vaultIndex, ...transactionOptions }?: MultisigSquadsTransactionOptions): Promise<MultisigSquadsProposalResult>;
+    propose(tx: Exclude<SolanaTransaction, string>, { vaultIndex, ...transactionOptions }?: MultisigSquadsTransactionOptions): Promise<MultisigSquadsProposalResult>;
     /**
      * Proposes an SPL token transfer to the multisig.
      *
