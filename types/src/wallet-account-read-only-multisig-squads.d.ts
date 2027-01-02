@@ -416,11 +416,13 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      */
     quoteTransfer(transferOptions: TransferOptions, config?: MultisigSquadsWalletConfig): Promise<Omit<TransactionResult, "hash">>;
     /**
-     * Quotes the costs of an approve proposal operation: the member's own vote, one signature.
-     * Executing in the same transaction with `autoExecute` adds no signature, so it costs the same.
+     * Quotes the costs of an approve proposal operation: the fee the cluster charges for a member's
+     * own vote. Executing in the same transaction with `autoExecute` adds no signature, so it costs
+     * the same.
      *
      * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
      * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+     * @throws {ProviderError} The cluster must return a fee for the vote.
      * @throws {ProviderRequiredError} The wallet must be connected to a provider.
      * @throws {NoSuchElementError} A proposal must exist at that id.
      */
@@ -433,6 +435,32 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      * @throws {NoSuchElementError} A proposal must exist at that id.
      */
     quoteExecuteProposal(proposalId: number | bigint | string): Promise<Omit<TransactionResult, "hash">>;
+    /**
+     * Compiles a vote on a proposal, paid and signed by the first member who can vote, as the wire
+     * message the cluster prices. Every vote carries one signature, so who casts it does not change
+     * its fee.
+     *
+     * @protected
+     * @param {SquadsMultisigAccount} multisig - The multisig the proposal belongs to.
+     * @param {{ address: string }} proposal - The proposal to vote on.
+     * @returns {Promise<{ messageBytes: Uint8Array }>} The compiled vote.
+     */
+    protected _compileVote(multisig: SquadsMultisigAccount, proposal: {
+        address: string;
+    }): Promise<{
+        messageBytes: Uint8Array;
+    }>;
+    /**
+     * Asks the cluster for the fee of a compiled message.
+     *
+     * @protected
+     * @param {{ messageBytes: Uint8Array }} transaction - The transaction, or just its message.
+     * @returns {Promise<bigint | null>} The fee, in lamports, or null when the cluster cannot price
+     *   the message, for instance because its blockhash has expired.
+     */
+    protected _getMessageFee(transaction: {
+        messageBytes: Uint8Array;
+    }): Promise<bigint | null>;
     /**
      * Reads and decodes the multisig account, keeping every field it holds.
      *
