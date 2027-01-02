@@ -14,7 +14,7 @@
 
 'use strict'
 
-import { MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderError, ProviderErrorReason, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
 
@@ -27,7 +27,7 @@ import WalletAccountReadOnlyMultisigSquads, {
   TRANSACTION_KIND
 } from './wallet-account-read-only-multisig-squads.js'
 import { address, getAddressEncoder } from '@solana/addresses'
-import { getBase58Decoder, getBase64Decoder, getBase64Encoder } from '@solana/codecs'
+import { getBase58Decoder, getBase64Encoder } from '@solana/codecs'
 import { AccountRole } from '@solana/instructions'
 import { SYSTEM_PROGRAM_ADDRESS, getAdvanceNonceAccountDiscriminatorBytes } from '@solana-program/system'
 import { ADDRESS_LOOKUP_TABLE_PROGRAM_ADDRESS } from '@solana-program/address-lookup-table'
@@ -512,15 +512,17 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
   /**
    * Quotes the costs of an approve proposal operation, before anything is signed.
    *
-   * Without a coordinator, or when it holds no bundle for the proposal, this is the member's own
-   * vote, as the read-only account quotes it. When it holds one, the quote is what that bundle
-   * charges its fee payer, priced from its own bytes the way `approveMaxFee` prices it: a signature
-   * fee for every signer it needs, plus its priority price times the compute unit limit it names.
-   * A bundle that sets a priority price without a limit cannot be priced that way, so it is quoted
-   * by the cluster instead. The bundle's fee payer need not be this member.
+   * Without a coordinator, or when it holds no bundle for the proposal, this is the fee the cluster
+   * charges for the member's own vote, as the read-only account quotes it. When it holds one, the
+   * quote is what that bundle charges its fee payer, priced from its own bytes the way
+   * `approveMaxFee` prices it: a signature fee for every signer it needs, plus its priority price
+   * times the compute unit limit it names. A bundle that sets a priority price without a limit
+   * cannot be priced that way, so the cluster quotes it instead. The bundle's fee payer need not be
+   * this member.
    *
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
    * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+   * @throws {ProviderError} The cluster must return a fee for the bundle.
    * @throws {ProviderRequiredError} The wallet must be connected to a provider.
    * @throws {NoSuchElementError} A proposal must exist at that id.
    * @throws {ValueError} A coordinator's bundle must be one `approveProposal` could read: every instruction must vote on or execute this proposal, beside a compute budget, a memo and a nonce advance, read by static accounts.
@@ -546,7 +548,15 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
     const { fee } = await this._decodeBundle(bundle, multisig.address, proposal.address)
 
-    return { fee: fee ?? await this._quoteMessage(bundle) }
+    const quote = fee ?? await this._getMessageFee(bundle)
+
+    if (quote === null) {
+      throw new ProviderError('Failed to calculate transaction fee.', {
+        reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
+      })
+    }
+
+    return { fee: quote }
   }
 
   /**
@@ -974,13 +984,8 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
   /** @private */
   async _quoteMessage (transaction) {
-    const { value } = await this._rpc
-      .getFeeForMessage(getBase64Decoder().decode(transaction.messageBytes), {
-        commitment: this._commitment
-      })
-      .send()
-
-    return value ?? SIGNATURE_BASE_FEE * BigInt(Object.keys(transaction.signatures).length)
+    return await this._getMessageFee(transaction) ??
+      SIGNATURE_BASE_FEE * BigInt(Object.keys(transaction.signatures).length)
   }
 
   /** @private */
