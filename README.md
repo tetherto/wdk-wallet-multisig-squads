@@ -191,6 +191,10 @@ What the account does with what you return, which is the part you can rely on:
   the bundle's fee payer, and such a bundle must name a compute unit limit when it sets a priority
   price, since the cluster's default budget can't be priced from the bundle. Leave the option unset
   and the fee is not checked, as in every other WDK wallet.
+- `quoteApproveProposal(id)` reports that same figure without signing anything, so an approver
+  can see what the coordinator's bundle costs its fee payer first. A bundle that sets a priority
+  price without a limit is quoted by the cluster instead, and the quote throws a `ProviderError`
+  when the cluster returns no fee for it.
 - It never appends to the transaction and never recompiles it, so signatures already collected
   stay valid. Address lookup tables are fine for the accounts it does not read the bundle by, but
   the ones it does, every instruction's program and the multisig, the proposal and the approving
@@ -242,7 +246,10 @@ Three payers, and one call can involve all three:
 | `executeProposal` for an owner or threshold change | a member holding `Execute` | growth of the multisig account when the change adds a member | the executing member, even when `rentPayer` is set |
 
 The `transaction.fee` a propose-family call reports is the network fee plus that rent, the same basis
-`quotePropose` and `quoteTransfer` use, so a quote and the call it quotes agree. `deploy` sets
+`quotePropose` and `quoteTransfer` use, so a quote and the call it quotes agree.
+`quoteApproveProposal` and `quoteExecuteProposal` quote the network fee alone, since a vote and an
+execution create no rent. `quoteApproveProposal` asks the cluster for the fee of the member's vote
+and throws a `ProviderError` when it returns none; through a coordinator, it quotes the bundle. `deploy` sets
 no rent collector, so rent stays locked for the life of the accounts rather than being
 reclaimable on close.
 
