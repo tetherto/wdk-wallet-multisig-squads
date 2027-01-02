@@ -270,6 +270,12 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      */
     protected _rpc: SolanaRpc | undefined;
     /**
+     * The account's configuration, without the `createKeySecret`.
+     *
+     * @type {Readonly<Omit<MultisigSquadsWalletConfig, 'createKeySecret'>>}
+     */
+    get config(): Readonly<Omit<MultisigSquadsWalletConfig, "createKeySecret">>;
+    /**
      * Returns whether the multisig account exists on-chain.
      *
      * @returns {Promise<boolean>} Whether the multisig account exists.

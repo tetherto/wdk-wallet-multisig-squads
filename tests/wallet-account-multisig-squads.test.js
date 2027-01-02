@@ -785,6 +785,22 @@ describe('WalletAccountMultisigSquads', () => {
     })
   })
 
+  describe('config', () => {
+    const CONFIG = { provider: TEST_RPC_URL, createKeySecret: CREATE_KEY_SECRET }
+
+    it('leaves out the createKeySecret of a signing account', async () => {
+      const account = await new WalletManagerMultisigSquads(TEST_SEED_PHRASE, CONFIG).getAccount(0)
+
+      expect(account.config).toEqual({ provider: TEST_RPC_URL })
+    })
+
+    it('leaves out the createKeySecret of a read-only account', () => {
+      const account = new WalletAccountReadOnlyMultisigSquads(CONFIG)
+
+      expect(account.config).toEqual({ provider: TEST_RPC_URL })
+    })
+  })
+
   describe('getCreateKeySigner', () => {
     it('derives the create key from a 32-byte private key', async () => {
       const { address } = await WalletAccountMultisigSquads.getCreateKeySigner(CREATE_KEY_SECRET)

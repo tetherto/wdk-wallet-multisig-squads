@@ -357,6 +357,17 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
   }
 
   /**
+   * The account's configuration, without the `createKeySecret`.
+   *
+   * @type {Readonly<Omit<MultisigSquadsWalletConfig, 'createKeySecret'>>}
+   */
+  get config () {
+    const { createKeySecret, ...config } = this._config
+
+    return config
+  }
+
+  /**
    * Normalizes a create key secret to bytes, rejecting what cannot be one. Both the address
    * derivation and the signer build read a secret through this, so they refuse the same inputs.
    *
