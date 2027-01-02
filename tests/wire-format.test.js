@@ -28,6 +28,7 @@ import { PublicKey, TransactionInstruction, TransactionMessage, SystemProgram } 
 import { getBase58Decoder, getBase58Encoder, getU64Encoder } from '@solana/codecs'
 
 import { address, getProgramDerivedAddress } from '@solana/addresses'
+import { createNoopSigner } from '@solana/signers'
 import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
@@ -664,7 +665,7 @@ describe('wire format', () => {
 
       if (createAta) {
         instructions.push(getCreateAssociatedTokenIdempotentInstruction({
-          ata: destination, mint, owner: address(RECIPIENT), payer: address(vault)
+          ata: destination, mint, owner: address(RECIPIENT), payer: createNoopSigner(address(vault))
         }))
       }
 
@@ -1069,7 +1070,7 @@ describe('wire format', () => {
           ata: destination,
           mint,
           owner: address(RECIPIENT),
-          payer: address(vault)
+          payer: createNoopSigner(address(vault))
         }))
       }
 
@@ -1402,6 +1403,53 @@ describe('wire format', () => {
           role(TEST_OWN_MULTISIG),
           role(SIGNER, { signer: true, writable: true }),
           role(NEXT_PROPOSAL, { writable: true })
+        ])
+      })
+    })
+
+    describe('executeProposal', () => {
+      it('submits one vaultTransactionExecute over the proposal, transaction and message accounts', async () => {
+        const [stored] = multisig.accounts.VaultTransaction.fromArgs({
+          multisig: ownMultisigKey,
+          creator: new PublicKey(SIGNER),
+          index: 1,
+          bump: 255,
+          vaultIndex: 0,
+          vaultBump: 255,
+          ephemeralSignerBumps: new Uint8Array(),
+          message: {
+            numSigners: 1,
+            numWritableSigners: 1,
+            numWritableNonSigners: 1,
+            accountKeys: [TEST_OWN_VAULT, PAYEE, SYSTEM_PROGRAM].map((key) => new PublicKey(key)),
+            instructions: [{ programIdIndex: 2, accountIndexes: Uint8Array.of(0, 1), data: new Uint8Array(12) }],
+            addressTableLookups: []
+          }
+        }).serialize()
+
+        serve({
+          [TEST_OWN_MULTISIG]: multisigAccount(),
+          [NEXT_PROPOSAL]: proposalAccount({ status: 3, approved: [SIGNER] }),
+          [NEXT_TRANSACTION]: rpcAccount(stored),
+          [CLOCK_SYSVAR]: rpcAccount(Buffer.alloc(40), 'Sysvar1111111111111111111111111111111111111')
+        })
+
+        await account.executeProposal(1)
+
+        const [instruction, ...rest] = submittedShapes()
+
+        expect(rest).toEqual([])
+        expect(instruction.programAddress).toBe(SQUADS_PROGRAM_ADDRESS)
+        expect(instruction.discriminator)
+          .toEqual([...generated.vaultTransactionExecuteInstructionDiscriminator])
+        expect(instruction.accounts).toEqual([
+          role(TEST_OWN_MULTISIG),
+          role(NEXT_PROPOSAL, { writable: true }),
+          role(NEXT_TRANSACTION),
+          role(SIGNER, { signer: true, writable: true }),
+          role(TEST_OWN_VAULT, { writable: true }),
+          role(PAYEE, { writable: true }),
+          role(SYSTEM_PROGRAM)
         ])
       })
     })

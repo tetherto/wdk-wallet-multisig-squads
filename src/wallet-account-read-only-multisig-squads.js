@@ -23,6 +23,7 @@ import { address, getAddressEncoder, isOffCurveAddress } from '@solana/addresses
 import { getBase58Decoder, getBase58Encoder, getBase64Encoder, getU64Encoder } from '@solana/codecs'
 import { isSignature } from '@solana/keys'
 import { AccountRole } from '@solana/instructions'
+import { createNoopSigner } from '@solana/signers'
 import { SYSTEM_PROGRAM_ADDRESS, getTransferSolInstructionDataEncoder } from '@solana-program/system'
 import { SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars'
 import {
@@ -327,9 +328,8 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      * account owns it, or when one derived this account through `_withConfig`.
      *
      * @protected
-     * @type {MultisigSquadsWalletConfig}
      */
-    this._config = config
+    this._config = /** @type {MultisigSquadsWalletConfig} */ (config)
 
     /**
      * The address of the Squads program to operate against.
@@ -354,6 +354,17 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
      * @type {SolanaRpc | undefined}
      */
     this._rpc = WalletAccountReadOnlyMultisigSquads.createRpc(config)
+  }
+
+  /**
+   * The account's configuration, without the `createKeySecret`.
+   *
+   * @type {Readonly<Omit<MultisigSquadsWalletConfig, 'createKeySecret'>>}
+   */
+  get config () {
+    const { createKeySecret, ...config } = this._config
+
+    return config
   }
 
   /**
@@ -861,7 +872,7 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
   /**
    * Quotes the costs of a propose operation.
    *
-   * @param {SolanaTransaction} tx - The transaction to quote, either arm of `SolanaTransaction`.
+   * @param {Exclude<SolanaTransaction, string>} tx - The transaction to quote, either `{ to, value }` or a message carrying `instructions`.
    * @param {MultisigSquadsWalletConfig} [config] - An optional config override, merged over this account's configuration.
    * @returns {Promise<Omit<TransactionResult, 'hash'>>} The transaction quote, in lamports. Sized from the message the proposal would store, so it is exact for any transaction `propose` accepts.
    * @throws {ProviderRequiredError} The wallet must be connected to a provider.
@@ -1115,9 +1126,9 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
    *
    * @protected
    * @param {Address} vaultPda - The vault the instructions execute from.
-   * @param {SolanaTransaction} tx - The transaction to propose.
+   * @param {Exclude<SolanaTransaction, string>} tx - The transaction to propose.
    * @returns {CompilableInstruction[]} The instructions, in kit's shape.
-   * @throws {ValueError} The transaction must be one arm of `SolanaTransaction`, must carry at least one instruction, must name the vault as its fee payer, and must require no signature the vault cannot give.
+   * @throws {ValueError} The transaction must be either `{ to, value }` or a message carrying `instructions`, must carry at least one instruction, must name the vault as its fee payer, and must require no signature the vault cannot give.
    */
   _toProposedInstructions (vaultPda, tx) {
     if (tx && tx.to !== undefined && tx.value !== undefined) {
@@ -1218,7 +1229,7 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
           ata: destination,
           mint,
           owner: recipient,
-          payer: vaultPda
+          payer: createNoopSigner(vaultPda)
         })
       )
     }

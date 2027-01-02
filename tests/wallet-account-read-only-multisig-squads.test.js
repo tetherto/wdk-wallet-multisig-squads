@@ -1578,7 +1578,7 @@ describe('WalletAccountReadOnlyMultisigSquads', () => {
     const DUMMY_RECEIPT = {
       blockTime: 1785346451n,
       slot: 435990582n,
-      version: 0n,
+      version: 0,
       transactionIndex: 12n,
       meta: { err: null, fee: 6890n },
       transaction: { signatures: [DUMMY_SIGNATURE] }

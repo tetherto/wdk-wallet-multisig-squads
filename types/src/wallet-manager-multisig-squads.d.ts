@@ -1,7 +1,7 @@
 /**
  * Wallet manager for Solana Squads multisig wallets.
  */
-export default class WalletManagerMultisigSquads extends WalletManager {
+export default class WalletManagerMultisigSquads extends WalletManager<import("@tetherto/wdk-wallet").ISigner> {
     /**
      * Creates a new wallet manager for Solana Squads multisig wallets.
      *
@@ -44,6 +44,13 @@ export default class WalletManagerMultisigSquads extends WalletManager {
      * @throws {ProviderRequiredError} A provider must be configured.
      */
     getFeeRates(): Promise<FeeRates>;
+    /**
+     * Disposes the wallet accounts, erasing their private keys from memory. It can be called again
+     * to dispose an account handed out after an earlier call.
+     *
+     * @returns {void} Nothing; the accounts cannot sign once disposed.
+     */
+    dispose(): void;
 }
 export type SolanaRpc = ReturnType<typeof import("@solana/rpc").createSolanaRpc>;
 export type FeeRates = import("@tetherto/wdk-wallet").FeeRates;

@@ -38,10 +38,11 @@ import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet
 import { lookupTableAccount, rpcRequests, stubSolanaRpc } from './helpers/rpc.js'
 
 import WalletManagerMultisigSquads, {
-  WalletAccountMultisigSquads,
-  WalletAccountReadOnlyMultisigSquads,
+  DisposalError,
   PERMISSION,
-  SQUADS_PROGRAM_ADDRESS
+  SQUADS_PROGRAM_ADDRESS,
+  WalletAccountMultisigSquads,
+  WalletAccountReadOnlyMultisigSquads
 } from '@tetherto/wdk-wallet-multisig-squads'
 
 const TEST_SEED_PHRASE =
@@ -729,10 +730,14 @@ describe('WalletAccountMultisigSquads', () => {
   })
 
   it('disposes the signer key, so the account can no longer sign', async () => {
+    expect(account.disposed).toBe(false)
+
     account.dispose()
 
+    expect(account.disposed).toBe(true)
+
     await expect(account.sign('hello'))
-      .rejects.toThrow('The wallet account has been disposed.')
+      .rejects.toThrow(DisposalError)
   })
 
   it('separates a malformed proposal from what the protocol cannot do', async () => {
@@ -777,6 +782,22 @@ describe('WalletAccountMultisigSquads', () => {
 
       // No RPC, no await on the derivation: the constructor resolved it.
       expect(account._address).toBe(DERIVED_MULTISIG_PDA)
+    })
+  })
+
+  describe('config', () => {
+    const CONFIG = { provider: TEST_RPC_URL, createKeySecret: CREATE_KEY_SECRET }
+
+    it('leaves out the createKeySecret of a signing account', async () => {
+      const account = await new WalletManagerMultisigSquads(TEST_SEED_PHRASE, CONFIG).getAccount(0)
+
+      expect(account.config).toEqual({ provider: TEST_RPC_URL })
+    })
+
+    it('leaves out the createKeySecret of a read-only account', () => {
+      const account = new WalletAccountReadOnlyMultisigSquads(CONFIG)
+
+      expect(account.config).toEqual({ provider: TEST_RPC_URL })
     })
   })
 
@@ -3535,7 +3556,117 @@ describe('WalletAccountMultisigSquads', () => {
 
       await expect(account.approveProposal(3)).rejects.toThrow(
         new ValueError(
-          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} carries an instruction for the program ${SYSTEM_PROGRAM}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo and a nonce advance.`
+          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} carries an instruction for the program ${SYSTEM_PROGRAM}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo through MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr and a nonce advance.`
+        )
+      )
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
+    it('lets a memo ride along in the bundle', async () => {
+      const { account, coordinator, confirmed } = await accountWithCoordinator()
+
+      // The SPL Memo program a coordinator's memo goes through.
+      const memo = {
+        programAddress: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+        accounts: [],
+        data: new TextEncoder().encode('two of three, collected off chain')
+      }
+
+      coordinator.getProposal.mockResolvedValue(bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER), memo]))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await account.approveProposal(3)
+
+      expect(confirmed).toHaveLength(1)
+    })
+
+    it('refuses to sign when disposed while the coordinator answers', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockImplementation(async () => {
+        account.dispose()
+
+        return bundleOf([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)])
+      })
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(DisposalError)
+      expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+    })
+
+    it('refuses to vote once disposed, before it asks the coordinator', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      account.dispose()
+
+      await expect(account.approveProposal(3)).rejects.toThrow(DisposalError)
+      expect(coordinator.getProposal).not.toHaveBeenCalled()
+    })
+
+    it('signs a legacy bundle', async () => {
+      const { account, coordinator, confirmed } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(compileTransaction(pipe(
+        createTransactionMessage({ version: 'legacy' }),
+        (m) => setTransactionMessageFeePayer(TEST_SIGNER, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(BUNDLE_BLOCKHASH, m),
+        (m) => appendTransactionMessageInstructions([approvalOf(TEST_SIGNER), approvalOf(OTHER_MEMBER)], m)
+      )))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue(
+            [{ address: TEST_SIGNER, mask: 7 }, { address: OTHER_MEMBER, mask: 7 }],
+            { threshold: 2, transactionIndex: 7n }
+          ),
+          proposalAccountValue({})
+        ])
+      })
+
+      const result = await account.approveProposal(3)
+
+      expect(result.pendingConfirmations).toBe(1)
+      expect(confirmed).toHaveLength(1)
+    })
+
+    it('refuses a version 1 bundle, before it signs', async () => {
+      const { account, coordinator } = await accountWithCoordinator()
+
+      coordinator.getProposal.mockResolvedValue(compileTransaction(pipe(
+        createTransactionMessage({ version: 1 }),
+        (m) => setTransactionMessageFeePayer(TEST_SIGNER, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(BUNDLE_BLOCKHASH, m),
+        (m) => appendTransactionMessageInstructions([approvalOf(TEST_SIGNER)], m)
+      )))
+
+      stubSolanaRpc({
+        getMultipleAccounts: () => serveValue([
+          multisigAccountValue([{ address: TEST_SIGNER, mask: 7 }], { transactionIndex: 7n }),
+          proposalAccountValue({})
+        ])
+      })
+
+      await expect(account.approveProposal(3)).rejects.toThrow(
+        new ValueError(
+          `The bundle the coordinator holds for the proposal ${TEST_PROPOSAL_PDA_3} is a version 1 transaction, and this account can only read a legacy or a version 0 one.`
         )
       )
       expect(coordinator.confirmProposal).not.toHaveBeenCalled()

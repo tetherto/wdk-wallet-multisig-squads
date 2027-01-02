@@ -91,6 +91,12 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      */
     get path(): string;
     /**
+     * True if the wallet account has been disposed.
+     *
+     * @type {boolean}
+     */
+    get disposed(): boolean;
+    /**
      * The key pair of the signer account.
      *
      * @type {KeyPair}
@@ -140,11 +146,11 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      * Proposes a transaction to the multisig, open for voting. `tx` is either `{ to, value }` for a
      * SOL transfer or a message carrying `instructions`, which the vault executes as they stand.
      *
-     * @param {SolanaTransaction} tx - The transaction to propose.
+     * @param {Exclude<SolanaTransaction, string>} tx - The transaction to propose.
      * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `vaultIndex` names the vault to spend from (default: 0). `autoExecute` executes the proposal in the same transaction only when it can: threshold 1, no time lock, and a signer holding both vote and execute. Where it cannot, it goes inert and the result's `status` stays `'pending'` rather than throwing. `memo` is recorded on chain with the creation.
      * @returns {Promise<MultisigSquadsProposalResult>} The proposal result. `transaction.fee` is the network fee plus the rent the transaction and proposal accounts lock up, the same basis the quotes use.
      */
-    propose(tx: SolanaTransaction, { vaultIndex, ...transactionOptions }?: MultisigSquadsTransactionOptions): Promise<MultisigSquadsProposalResult>;
+    propose(tx: Exclude<SolanaTransaction, string>, { vaultIndex, ...transactionOptions }?: MultisigSquadsTransactionOptions): Promise<MultisigSquadsProposalResult>;
     /**
      * Proposes an SPL token transfer to the multisig.
      *
@@ -164,6 +170,8 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
      * @throws {ValueError} The signer must not have approved the proposal already, an execution it runs, in the same transaction or in a coordinator's bundle, must run a stored message that needs no signer but the vault and its ephemeral signers, a coordinator's bundle must carry this signer's approval, no member's twice, and no approval by a member the chain has already recorded, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
      * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
+     * @throws {ValueError} A coordinator's bundle must also be a legacy or a version 0 transaction.
+     * @throws {DisposalError} The account must not have been disposed.
      */
     approveProposal(proposalId: number | bigint | string, { memo, autoExecute }?: MultisigSquadsTransactionOptions): Promise<MultisigSquadsProposalResult>;
     /** @private */

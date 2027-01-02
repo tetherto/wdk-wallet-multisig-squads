@@ -14,7 +14,7 @@
 
 'use strict'
 
-import { MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { DisposalError, MaximumFeeExceededError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
 
@@ -26,7 +26,7 @@ import WalletAccountReadOnlyMultisigSquads, {
   SIGNATURE_BASE_FEE,
   TRANSACTION_KIND
 } from './wallet-account-read-only-multisig-squads.js'
-import { address, getAddressEncoder } from '@solana/addresses'
+import { address, getAddressDecoder, getAddressEncoder } from '@solana/addresses'
 import { getBase58Decoder, getBase64Decoder, getBase64Encoder } from '@solana/codecs'
 import { AccountRole } from '@solana/instructions'
 import { SYSTEM_PROGRAM_ADDRESS, getAdvanceNonceAccountDiscriminatorBytes } from '@solana-program/system'
@@ -40,7 +40,7 @@ import {
   getSetComputeUnitPriceDiscriminatorBytes,
   getSetComputeUnitPriceInstructionDataDecoder
 } from '@solana-program/compute-budget'
-import { MEMO_PROGRAM_ADDRESS } from '@solana-program/memo'
+import { LEGACY_MEMO_PROGRAM_ADDRESS_V3 } from '@solana-program/memo'
 import { createKeyPairFromPrivateKeyBytes } from '@solana/keys'
 import { createKeyPairSignerFromBytes, createKeyPairSignerFromPrivateKeyBytes } from '@solana/signers'
 import { getCompiledTransactionMessageDecoder } from '@solana/transaction-messages'
@@ -160,7 +160,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
      * @protected
      * @type {IMultisigCoordinator | undefined}
      */
-    this._coordinator = config.coordinator?.({ signerAddress: signerAccount._address })
+    this._coordinator = config.coordinator?.({ signerAddress: getAddressDecoder().decode(signerAccount.keyPair.publicKey) })
   }
 
   /**
@@ -184,6 +184,15 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    */
   get path () {
     return this._signerAccount.path
+  }
+
+  /**
+   * True if the wallet account has been disposed.
+   *
+   * @type {boolean}
+   */
+  get disposed () {
+    return this._signerAccount.disposed
   }
 
   /**
@@ -325,7 +334,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       })
     }
 
-    const { hash } = await this._signerAccount.sendTransaction({ instructions: [instruction] })
+    const { hash } = await this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
 
     return { hash }
   }
@@ -334,7 +343,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * Proposes a transaction to the multisig, open for voting. `tx` is either `{ to, value }` for a
    * SOL transfer or a message carrying `instructions`, which the vault executes as they stand.
    *
-   * @param {SolanaTransaction} tx - The transaction to propose.
+   * @param {Exclude<SolanaTransaction, string>} tx - The transaction to propose.
    * @param {MultisigSquadsTransactionOptions} [transactionOptions] - The multisig transaction's options. `vaultIndex` names the vault to spend from (default: 0). `autoExecute` executes the proposal in the same transaction only when it can: threshold 1, no time lock, and a signer holding both vote and execute. Where it cannot, it goes inert and the result's `status` stays `'pending'` rather than throwing. `memo` is recorded on chain with the creation.
    * @returns {Promise<MultisigSquadsProposalResult>} The proposal result. `transaction.fee` is the network fee plus the rent the transaction and proposal accounts lock up, the same basis the quotes use.
    */
@@ -388,8 +397,14 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
    * @returns {Promise<MultisigSquadsProposalResult>} The approval result. `status` is `'executed'` when the execution ran in the same transaction, in which case `transaction` is that execution rather than a bare submission. Through a coordinator, `fee` is what the cluster quotes for the bundle's own fee payer, which is not the figure `approveMaxFee` bounds. A vote that only circulated adds nothing to `confirmations`, which the chain still governs; it counts in `pendingConfirmations`, with the other approvals the bundle has collected a signature for, and reports `transaction: undefined`.
    * @throws {ValueError} The signer must not have approved the proposal already, an execution it runs, in the same transaction or in a coordinator's bundle, must run a stored message that needs no signer but the vault and its ephemeral signers, a coordinator's bundle must carry this signer's approval, no member's twice, and no approval by a member the chain has already recorded, the accounts that bundle is read by, every instruction's program and the multisig, the proposal and the approving member, must be static rather than borrowed from an address lookup table, and it must ask for compute units the current way rather than the deprecated one that carries a fee of its own, in an instruction this account can read. With `approveMaxFee` set, a bundle the signer pays for must not set a priority fee without a compute unit limit.
    * @throws {MaximumFeeExceededError} A coordinator's bundle the signer pays for must cost within `approveMaxFee`; a bundle someone else pays for, or no `approveMaxFee`, is not checked.
+   * @throws {ValueError} A coordinator's bundle must also be a legacy or a version 0 transaction.
+   * @throws {DisposalError} The account must not have been disposed.
    */
   async approveProposal (proposalId, { memo, autoExecute } = {}) {
+    if (this.disposed) {
+      throw new DisposalError('The wallet account has been disposed.')
+    }
+
     const index = this._toProposalIndex(proposalId)
     // A coordinator's bundle may execute the proposal, so its stored transaction is read too.
     // Not the clock, whose decoder throws when the account cannot be read.
@@ -451,6 +466,11 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
         }
       }
 
+      // The account may have been disposed while the coordinator answered.
+      if (this.disposed) {
+        throw new DisposalError('The wallet account has been disposed.')
+      }
+
       const signed = await partiallySignTransaction(
         [await createKeyPairFromPrivateKeyBytes(this._signerAccount.keyPair.privateKey)], bundle
       )
@@ -497,7 +517,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       instructions.push(execution)
     }
 
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
 
     return {
       proposalId: index.toString(),
@@ -538,6 +558,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     )
 
     const { hash, fee } = await this._signerAccount.sendTransaction({
+      version: 0,
       instructions: [instruction]
     })
 
@@ -610,7 +631,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       ? await this._buildConfigExecuteInstruction(multisig, proposal, transaction, signerAddress, index)
       : await this._buildVaultExecuteInstruction(multisig, proposal, transaction, signerAddress)
 
-    return this._signerAccount.sendTransaction({ instructions: [instruction] })
+    return this._signerAccount.sendTransaction({ version: 0, instructions: [instruction] })
   }
 
   /**
@@ -801,8 +822,15 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
   /** @private */
   async _decodeBundle (bundle, multisigAddress, proposalAddress) {
-    const { header, instructions, staticAccounts, addressTableLookups } =
-      getCompiledTransactionMessageDecoder().decode(bundle.messageBytes)
+    const message = getCompiledTransactionMessageDecoder().decode(bundle.messageBytes)
+
+    if (message.version !== 'legacy' && message.version !== 0) {
+      throw new ValueError(
+        `The bundle the coordinator holds for the proposal ${proposalAddress} is a version ${message.version} transaction, and this account can only read a legacy or a version 0 one.`
+      )
+    }
+
+    const { header, instructions, staticAccounts, addressTableLookups } = message
     const lookups = addressTableLookups ?? []
     const accounts = [...staticAccounts]
 
@@ -874,7 +902,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
       }
 
       if (
-        program === MEMO_PROGRAM_ADDRESS ||
+        program === LEGACY_MEMO_PROGRAM_ADDRESS_V3 ||
         (program === SYSTEM_PROGRAM_ADDRESS && this._leads(instruction, getAdvanceNonceAccountDiscriminatorBytes()))
       ) {
         continue
@@ -882,7 +910,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
 
       if (program !== this._programId) {
         throw new ValueError(
-          `The bundle the coordinator holds for the proposal ${proposalAddress} carries an instruction for the program ${program}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo and a nonce advance.`
+          `The bundle the coordinator holds for the proposal ${proposalAddress} carries an instruction for the program ${program}, and a member signs every instruction in it. Only Squads votes on that proposal ride along, beside a compute budget, a memo through ${LEGACY_MEMO_PROGRAM_ADDRESS_V3} and a nonce advance.`
         )
       }
 
@@ -1052,7 +1080,7 @@ export default class WalletAccountMultisigSquads extends WalletAccountReadOnlyMu
     instructions.push(...extra)
 
     const rent = options.rent ?? await this._quoteProposalRent(transactionSize, members.length)
-    const { hash, fee } = await this._signerAccount.sendTransaction({ instructions })
+    const { hash, fee } = await this._signerAccount.sendTransaction({ version: 0, instructions })
     const executed = extra.length > 0
 
     return {

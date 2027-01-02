@@ -182,8 +182,9 @@ What the account does with what you return, which is the part you can rely on:
   check guards `executeProposal` and `autoExecute`.
 - It refuses anything else in the bundle. Every Squads instruction must vote on or execute this
   proposal of this multisig, and the only other programs allowed to ride along are the compute
-  budget, the memo and a System nonce advance. A member signs the whole message, so this is what
-  keeps its signature off instructions it never agreed to.
+  budget, the classic memo program (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) and a System nonce
+  advance. A member signs the whole message, so this is what keeps its signature off instructions
+  it never agreed to.
 - It prices the bundle from its own compute budget before signing and refuses above
   `approveMaxFee`. A compute budget instruction is allowed through, except the deprecated unit
   request that carries a fee of its own, and it is what buys a priority fee, so the ceiling is what
@@ -198,10 +199,11 @@ What the account does with what you return, which is the part you can rely on:
   about to sign.
 
 > [!IMPORTANT]
-> The transaction must be compiled. A signature covers the message bytes, so those bytes have to
-> exist before anyone signs and must not change afterwards, which fixes the approver set, the fee
-> payer and the lifetime at the moment you compile. Everything beyond that is yours: how members
-> reach each other, what keeps the bytes valid while they do, and when to give up on a batch.
+> The transaction must be compiled, as a legacy or a version 0 one. A signature covers the message
+> bytes, so those bytes have to exist before anyone signs and must not change afterwards, which
+> fixes the approver set, the fee payer and the lifetime at the moment you compile. Everything
+> beyond that is yours: how members reach each other, what keeps the bytes valid while they do, and
+> when to give up on a batch.
 
 > [!WARNING]
 > A signature covers the whole transaction, never one instruction, so a member that signs
