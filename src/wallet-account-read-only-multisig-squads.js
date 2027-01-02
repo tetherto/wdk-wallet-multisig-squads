@@ -20,11 +20,19 @@ import FailoverProvider from '@tetherto/wdk-failover-provider'
 
 import { createSolanaRpc } from '@solana/rpc'
 import { address, getAddressEncoder, isOffCurveAddress } from '@solana/addresses'
-import { getBase58Decoder, getBase58Encoder, getBase64Encoder, getU64Encoder } from '@solana/codecs'
+import { getBase58Decoder, getBase58Encoder, getBase64Decoder, getBase64Encoder, getU64Encoder } from '@solana/codecs'
 import { isSignature } from '@solana/keys'
 import { AccountRole } from '@solana/instructions'
 import { SYSTEM_PROGRAM_ADDRESS, getTransferSolInstructionDataEncoder } from '@solana-program/system'
 import { SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars'
+import {
+  appendTransactionMessageInstruction,
+  compileTransactionMessage,
+  createTransactionMessage,
+  getCompiledTransactionMessageEncoder,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash
+} from '@solana/transaction-messages'
 import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
@@ -37,6 +45,7 @@ import { ed25519 } from '@noble/curves/ed25519'
 import {
   ACCOUNT,
   ACCOUNT_DISCRIMINATOR,
+  INSTRUCTION,
   PROPOSAL_STATUS,
   STORED_TRANSACTION_MESSAGE,
   TRANSACTION_MESSAGE
@@ -290,6 +299,8 @@ const MAX = {
 }
 
 export const SIGNATURE_BASE_FEE = 5000n
+
+const PERMISSION_VOTE = 2
 
 /** @type {{ [K in Commitment]: Finality }} */
 const FINALITY = { processed: 'pending', confirmed: 'confirmed', finalized: 'final' }
@@ -939,11 +950,13 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
   }
 
   /**
-   * Quotes the costs of an approve proposal operation: the member's own vote, one signature.
-   * Executing in the same transaction with `autoExecute` adds no signature, so it costs the same.
+   * Quotes the costs of an approve proposal operation: the fee the cluster charges for a member's
+   * own vote. Executing in the same transaction with `autoExecute` adds no signature, so it costs
+   * the same.
    *
    * @param {number | bigint | string} proposalId - The proposal (transaction index) id.
    * @returns {Promise<Omit<TransactionResult, 'hash'>>} The approval quote, in lamports.
+   * @throws {ProviderError} The cluster must return a fee for the vote.
    * @throws {ProviderRequiredError} The wallet must be connected to a provider.
    * @throws {NoSuchElementError} A proposal must exist at that id.
    */
@@ -960,7 +973,15 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
       )
     }
 
-    return { fee: SIGNATURE_BASE_FEE }
+    const fee = await this._getMessageFee(await this._compileVote(multisig, proposal))
+
+    if (fee === null) {
+      throw new ProviderError('Failed to calculate transaction fee.', {
+        reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
+      })
+    }
+
+    return { fee }
   }
 
   /**
@@ -984,6 +1005,65 @@ export default class WalletAccountReadOnlyMultisigSquads extends WalletAccountRe
     }
 
     return { fee: SIGNATURE_BASE_FEE }
+  }
+
+  /**
+   * Compiles a vote on a proposal, paid and signed by the first member who can vote, as the wire
+   * message the cluster prices. Every vote carries one signature, so who casts it does not change
+   * its fee.
+   *
+   * @protected
+   * @param {SquadsMultisigAccount} multisig - The multisig the proposal belongs to.
+   * @param {{ address: string }} proposal - The proposal to vote on.
+   * @returns {Promise<{ messageBytes: Uint8Array }>} The compiled vote.
+   */
+  async _compileVote (multisig, proposal) {
+    const voter = address(
+      (multisig.members.find(({ mask }) => (mask & PERMISSION_VOTE) === PERMISSION_VOTE) ??
+        multisig.members[0]).address
+    )
+
+    const { value: blockhash } = await this._rpc
+      .getLatestBlockhash({ commitment: this._commitment })
+      .send()
+
+    const message = appendTransactionMessageInstruction(
+      {
+        programAddress: this._programId,
+        accounts: [
+          { address: address(multisig.address), role: AccountRole.READONLY },
+          { address: voter, role: AccountRole.WRITABLE_SIGNER },
+          { address: address(proposal.address), role: AccountRole.WRITABLE }
+        ],
+        data: INSTRUCTION.proposalApprove.encode({ memo: null })
+      },
+      setTransactionMessageLifetimeUsingBlockhash(
+        blockhash,
+        setTransactionMessageFeePayer(voter, createTransactionMessage({ version: 0 }))
+      )
+    )
+
+    return {
+      messageBytes: getCompiledTransactionMessageEncoder().encode(compileTransactionMessage(message))
+    }
+  }
+
+  /**
+   * Asks the cluster for the fee of a compiled message.
+   *
+   * @protected
+   * @param {{ messageBytes: Uint8Array }} transaction - The transaction, or just its message.
+   * @returns {Promise<bigint | null>} The fee, in lamports, or null when the cluster cannot price
+   *   the message, for instance because its blockhash has expired.
+   */
+  async _getMessageFee (transaction) {
+    const { value } = await this._rpc
+      .getFeeForMessage(getBase64Decoder().decode(transaction.messageBytes), {
+        commitment: this._commitment
+      })
+      .send()
+
+    return value === null ? null : BigInt(value)
   }
 
   /**
