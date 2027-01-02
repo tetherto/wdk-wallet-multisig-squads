@@ -17,8 +17,9 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 
 import { getBase58Decoder, getBase58Encoder, getBase64Decoder, getBase64Encoder } from '@solana/codecs'
+import { getCompiledTransactionMessageDecoder } from '@solana/transaction-messages'
 
-import { InvalidTokenError, NoSuchElementError, NotImplementedError, ProviderRequiredError, UnsupportedOperationError, WdkError } from '@tetherto/wdk-wallet'
+import { InvalidTokenError, NoSuchElementError, NotImplementedError, ProviderError, ProviderRequiredError, UnsupportedOperationError, WdkError } from '@tetherto/wdk-wallet'
 
 import { rpcRequests, stubSolanaRpc } from './helpers/rpc.js'
 
@@ -2641,14 +2642,21 @@ describe('WalletAccountReadOnlyMultisigSquads', () => {
   })
 
   describe('quoteApproveProposal', () => {
+    // Deliberately not a multiple of the base fee, so a computed number cannot pass for a quoted one.
+    const VOTE_FEE = 7_250
+
     /**
      * Builds a read-only account whose RPC serves the multisig and the proposal that
-     * quoting an approval reads.
+     * quoting an approval reads, a blockhash, and the cluster's fee for the vote.
      *
      * @param {Object|null} proposal - The proposal account, or null to report it missing.
+     * @param {Object} [options] - The fee the cluster answers and the members the multisig holds.
      * @returns {{ account: WalletAccountReadOnlyMultisigSquads, rpc: Object }}
      */
-    function mockApproveQuote (proposal = proposalAccountValue({ approved: [MEMBER_A] })) {
+    function mockApproveQuote (
+      proposal = proposalAccountValue({ approved: [MEMBER_A] }),
+      { fee = VOTE_FEE, members = [{ address: MEMBER_A }, { address: MEMBER_B }] } = {}
+    ) {
       const account = new WalletAccountReadOnlyMultisigSquads({
         provider: TEST_RPC_URL,
         multisigPdaOrCreateKey: TEST_MULTISIG_PDA
@@ -2657,23 +2665,45 @@ describe('WalletAccountReadOnlyMultisigSquads', () => {
       const rpc = stubSolanaRpc({
         getMultipleAccounts: () => ({
           context: { slot: 1 },
-          value: [
-            multisigAccountValue({
-              members: [{ address: MEMBER_A }, { address: MEMBER_B }],
-              threshold: 2
-            }),
-            proposal
-          ]
-        })
+          value: [multisigAccountValue({ members, threshold: 2 }), proposal]
+        }),
+        getLatestBlockhash: () => ({
+          context: { slot: 1 },
+          value: { blockhash: 'GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi', lastValidBlockHeight: 999 }
+        }),
+        getFeeForMessage: () => ({ context: { slot: 1 }, value: fee })
       })
 
       return { account, rpc }
     }
 
-    it('quotes the base fee of the vote, one signature', async () => {
-      const { account } = mockApproveQuote()
+    it('quotes the fee the cluster charges for the vote', async () => {
+      const { account, rpc } = mockApproveQuote()
 
-      expect(await account.quoteApproveProposal(1)).toEqual({ fee: 5000n })
+      expect(await account.quoteApproveProposal(1)).toEqual({ fee: BigInt(VOTE_FEE) })
+      expect(rpcRequests(rpc, 'getFeeForMessage')).toHaveLength(1)
+    })
+
+    it('prices a vote signed and paid by the first member who can vote', async () => {
+      const { account, rpc } = mockApproveQuote(undefined, {
+        members: [{ address: MEMBER_A, mask: 5 }, { address: MEMBER_B, mask: 2 }]
+      })
+
+      await account.quoteApproveProposal(1)
+
+      const message = getCompiledTransactionMessageDecoder().decode(
+        getBase64Encoder().encode(rpcRequests(rpc, 'getFeeForMessage')[0][0])
+      )
+
+      expect(message.header.numSignerAccounts).toBe(1)
+      expect(message.staticAccounts[0]).toBe(MEMBER_B)
+    })
+
+    it('throws ProviderError when the cluster returns no fee for the vote', async () => {
+      const { account } = mockApproveQuote(undefined, { fee: null })
+
+      await expect(account.quoteApproveProposal(1)).rejects.toThrow(ProviderError)
+      await expect(account.quoteApproveProposal(1)).rejects.toThrow('Failed to calculate transaction fee.')
     })
 
     it('reads the multisig and the proposal in one request', async () => {
