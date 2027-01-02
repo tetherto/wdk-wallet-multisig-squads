@@ -31,7 +31,7 @@ import {
 } from '@solana/transaction-messages'
 import { compileTransaction, getTransactionDecoder, isFullySignedTransaction } from '@solana/transactions'
 
-import { AssertionError, MaximumFeeExceededError, NoSuchElementError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
+import { AssertionError, MaximumFeeExceededError, NoSuchElementError, ProviderError, UnsupportedOperationError, ValueError } from '@tetherto/wdk-wallet'
 
 import { AccountNotOwnerError, ThresholdNotMetError } from '@tetherto/wdk-wallet/multisig'
 
@@ -3481,9 +3481,12 @@ describe('WalletAccountMultisigSquads', () => {
 
     describe('quoteApproveProposal', () => {
       /**
-       * Serves the multisig and the proposal a quote reads, and the cluster's own quote.
+       * Serves the multisig and the proposal a quote reads, a blockhash, and the cluster's own
+       * quote.
+       *
+       * @param {bigint | null} [fee] - What the cluster answers for a message's fee.
        */
-      function stubQuote () {
+      function stubQuote (fee = BUNDLE_FEE) {
         return stubSolanaRpc({
           getMultipleAccounts: () => serveValue([
             multisigAccountValue(
@@ -3492,17 +3495,19 @@ describe('WalletAccountMultisigSquads', () => {
             ),
             proposalAccountValue({})
           ]),
-          getFeeForMessage: () => serveValue(BUNDLE_FEE)
+          getLatestBlockhash: () => serveValue(BUNDLE_BLOCKHASH),
+          getFeeForMessage: () => serveValue(fee)
         })
       }
 
-      it('quotes the member\'s own vote when the coordinator holds no bundle', async () => {
+      it('quotes the cluster\'s fee for the member\'s own vote when the coordinator holds no bundle', async () => {
         const { account, coordinator } = await accountWithCoordinator()
 
-        stubQuote()
+        const rpc = stubQuote()
 
-        expect(await account.quoteApproveProposal(3)).toEqual({ fee: SIGNATURE_FEE })
+        expect(await account.quoteApproveProposal(3)).toEqual({ fee: BUNDLE_FEE })
         expect(coordinator.getProposal).toHaveBeenCalledWith('3')
+        expect(rpcRequests(rpc, 'getFeeForMessage')).toHaveLength(1)
       })
 
       it('prices a bundle from its own compute budget, without signing it', async () => {
@@ -3547,6 +3552,21 @@ describe('WalletAccountMultisigSquads', () => {
 
         expect(await account.quoteApproveProposal(3)).toEqual({ fee: BUNDLE_FEE })
         expect(rpcRequests(rpc, 'getFeeForMessage')).toHaveLength(1)
+        expect(coordinator.confirmProposal).not.toHaveBeenCalled()
+      })
+
+      it('throws ProviderError when the cluster returns no fee for the bundle', async () => {
+        const { account, coordinator } = await accountWithCoordinator()
+
+        coordinator.getProposal.mockResolvedValue(bundleOf([
+          computeUnitPrice(9_279_639n),
+          approvalOf(TEST_SIGNER)
+        ]))
+
+        stubQuote(null)
+
+        await expect(account.quoteApproveProposal(3)).rejects.toThrow(ProviderError)
+        await expect(account.quoteApproveProposal(3)).rejects.toThrow('Failed to calculate transaction fee.')
         expect(coordinator.confirmProposal).not.toHaveBeenCalled()
       })
 
